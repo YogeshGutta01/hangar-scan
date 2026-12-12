@@ -1,0 +1,103 @@
+# Every perception sensor in the system (rule: max 20 in total, fixed + mobile).
+# Values come from the linked datasheet / product page, read 2026-12-11.
+# estimated: true  = value not published; conservative estimate, explained in `note`.
+# Noise: use realistic values, not best-case datasheet figures.
+
+sensors:
+  - id: overview_lidar
+    count: 4                      # one per corner of the 12 m catwalk (was 6; cut to fit AMR sensors in the 20 budget)
+    product: Livox Mid-360
+    datasheet: https://www.livoxtech.com/mid-360/specs
+    type: lidar_nonrepetitive
+    fov_deg: [360, 59]            # vertical -7 to +52 deg
+    vertical_fov_deg: [-7, 52]
+    range_m: [0.1, 40]            # 40 m @ 10% reflectivity, 70 m @ 80%
+    range_noise_m_1sigma: 0.02    # <= 2 cm @ 10 m (use 2 cm everywhere: conservative)
+    angular_noise_deg_1sigma: 0.15
+    point_rate_hz: 200000
+    frame_rate_hz: 10
+    power_w: 6.5
+    estimated: false
+
+  - id: crane_head_cam
+    count: 1
+    product: Zivid 2+ L110
+    datasheet: https://www.zivid.com/zivid-2-plus-l110
+    type: structured_light
+    resolution_px: [2448, 2048]
+    fov_mm_at_focus: [1090, 850]  # at 1100 mm
+    focus_distance_m: 1.10
+    range_m: [0.70, 1.70]
+    best_standoff_m: 1.10
+    spatial_resolution_mm: 0.44   # at 1100 mm
+    capture_time_s: 0.5           # "as little as 100 ms"; 0.5 s assumed for HDR-quality capture
+    noise:
+      model: depth_quadratic      # sigma = sigma_at_focus * (d / focus)^2
+      sigma_at_focus_mm: 0.15
+      trueness_error_pct: 0.35    # systematic scale error per capture, drawn uniformly in +/- this
+    max_incidence_deg: 70
+    estimated: true
+    note: "Point precision is published only as a chart; sigma_at_focus_mm is an estimate. Trueness 0.35% is the M130 figure, applied here too."
+
+  - id: ground_arm_cam
+    count: 2
+    product: Zivid 2+ M130
+    datasheet: https://www.zivid.com/zivid-2-plus-m130
+    type: structured_light
+    resolution_px: [2448, 2048]
+    fov_mm_at_focus: [790, 650]   # at 1300 mm
+    focus_distance_m: 1.30
+    range_m: [0.80, 2.00]
+    best_standoff_m: 1.00         # closer than focus to keep trueness error small (see note)
+    spatial_resolution_mm: 0.32   # at 1300 mm
+    capture_time_s: 0.5
+    noise:
+      model: depth_quadratic
+      sigma_at_focus_mm: 0.15
+      trueness_error_pct: 0.35
+    max_incidence_deg: 70
+    estimated: true
+    note: "0.35% trueness = 3.5 mm at 1 m, already above the 3 mm scoring threshold in the worst case. Keep standoff short and let ICP absorb scale. Sources: zivid.com and stemmer-imaging.com product pages."
+
+  - id: laser_tracker
+    count: 3
+    product: Leica Absolute Tracker AT960 + Leica T-Mac (6-DoF target on each scan head)
+    datasheet: https://hexagon.com/products/leica-absolute-tracker-at960
+    datasheet_secondary: https://www.igp.fraunhofer.de/content/dam/agp/en/documents/equipment/Measuring_large_dimensions/T-Probe_T-Mac.pdf
+    type: laser_tracker_6dof
+    range_m: [2, 30]              # 6-DoF (T-Mac) range is 30 m; reflector-only range 80 m
+    vertical_fov_deg: [-45, 45]   # T-Mac working angle per Fraunhofer sheet
+    position_mpe_um: {fixed: 15, per_m: 6}   # MPE = 15 um + 6 um/m (ASME B89.4.19)
+    angle_error_deg_1sigma: 0.01  # orientation accuracy not published
+    rate_hz: 1000
+    estimated: true
+    note: "Orientation accuracy is not published; 0.01 deg assumed. 30 m 6-DoF range means trackers must be placed so every scan head stays within 30 m of at least one tracker."
+
+  # The MiR600 AMR ships with these built-in sensors. Counted as perception sensors to be safe.
+  - id: amr_safety_lidar
+    count: 4                      # 2 per MiR600 x 2 AMRs
+    product: SICK microScan3 (built into MiR600)
+    datasheet: https://www.sick.com/media/pdf/8/48/048/dataSheet_MICS3-CCAZ40AA1_1110034_en.pdf
+    type: lidar_2d
+    fov_deg: [275, 0]
+    range_m: [0.0, 4.0]           # protective field range
+    angular_resolution_deg: 0.39
+    range_noise_m_1sigma: 0.03
+    estimated: true
+    note: "Range noise not published; 3 cm assumed. Used for AMR localisation only, never for object points."
+
+  - id: amr_depth_cam
+    count: 4                      # 2 per MiR600 x 2 AMRs
+    product: Intel RealSense D435 (built into MiR600)
+    datasheet: https://www.hartfiel.com/wp-content/uploads/2024/04/MiR600-Specs.pdf
+    type: stereo_depth
+    fov_deg: [87, 58]
+    range_m: [0.3, 3.0]
+    resolution_px: [1280, 720]
+    noise:
+      model: depth_pct
+      error_pct_at_2m: 2.0
+    estimated: true
+    note: "D435 values from Intel's published D435 specs (verify); used for AMR obstacle detection only."
+
+# Total: 4 + 1 + 2 + 3 + 4 + 4 = 18 of 20.

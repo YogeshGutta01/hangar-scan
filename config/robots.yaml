@@ -1,0 +1,57 @@
+# Real limits of every robot / platform. Values from linked pages, read 2026-12-11.
+
+robots:
+  crane_head:
+    product: existing hangar overhead crane + fabricated sensor head (Zivid 2+ L110 + Leica T-Mac)
+    datasheet: "n/a: crane already in the hangar (see hangar spec); head is a fabricated part"
+    bridge_speed_mps: 0.5         # estimated: typical indoor overhead crane, slow speed for scanning
+    trolley_speed_mps: 0.3        # estimated
+    hoist_speed_mps: 0.08         # estimated
+    accel_mps2: 0.2               # estimated
+    settle_time_s: 3.0            # estimated: wait for sway to damp before each capture
+    keep_clear_z_m: 18.0          # from GMR sample: keep-clear band z >= 18 m
+    hook_min_z_m: 19.5            # hangar spec: hook block hangs to 19.5 m (parked)
+    runway_underside_z_m: 20.0    # hangar spec
+    power: mains
+    estimated: true
+
+  amr:
+    count: 2
+    product: Mobile Industrial Robots MiR600
+    datasheet: https://www.hartfiel.com/wp-content/uploads/2024/04/MiR600-Specs.pdf
+    footprint_m: [1.35, 0.91]
+    height_m: 0.322
+    mass_kg: 243
+    payload_kg: 600
+    max_speed_mps: 2.0
+    scan_speed_mps: 1.0           # our cap while carrying the arm + lift (tip-over margin, as in GMR sample)
+    accel_mps2: 0.5               # estimated
+    battery_runtime_h: 8.33       # 8 h 20 min at max payload
+    charge_time_h: 0.75           # 10-90% with MiR Charge 48V (1 h 10 min with cable charger)
+    positioning_accuracy_moving: {x_mm: 100, y_mm: 83, yaw_deg: 3.4}
+    odometry_noise_per_station: {xy_mm: 15, z_mm: 2, yaw_deg: 0.2, roll_pitch_deg: 0.02}  # GMR sample values
+    estimated: false
+
+  lift_column:
+    count: 2
+    product: "TODO: pick a commercial lifting column (e.g. Ewellix LIFTKIT) and confirm stroke"
+    datasheet: "TODO url"
+    stroke_m: 0.7                 # estimated
+    speed_mps: 0.04               # estimated
+    payload_kg: 100               # estimated (arm 41 kg + camera + mount)
+    estimated: true
+
+  arm:
+    count: 2
+    product: FANUC CRX-20iA/L
+    datasheet: https://www.fanucamerica.com/uploads/files/data-sheets/CRX-20iA-L-Datasheet.pdf
+    urdf: "assets/robots/crx20ial/  (ROS-Industrial / FANUC description; TODO download)"
+    reach_m: 1.418
+    payload_kg: 20
+    mass_kg: 41
+    repeatability_mm: 0.04
+    joint_range_deg: [360, 360, 540, 380, 360, 450]   # J1..J6 order inferred from datasheet table
+    tcp_speed_mps: 1.0
+    joint_speed_dps: [120, 120, 180, 180, 180, 180]   # estimated: not clearly published; conservative
+    estimated: true
+    note: "Joint speeds not clearly listed on the datasheet; conservative estimate."

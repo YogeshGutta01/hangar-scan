@@ -1,0 +1,37 @@
+# Hangar Scan Challenge entry
+
+Autonomous multi-robot system that finds an unknown object in the GMR challenge hangar
+and scans it into one stitched point cloud (PLY).
+
+## Quick start
+
+```bash
+bash setup_mac.sh                                    # macOS: creates the "hangar" conda env
+conda activate hangar
+python run.py --check                                # validates config + hangar map
+python run.py --object path/to/object.stl --out scan.ply
+```
+
+Docker:
+
+```bash
+docker build -t hangar-scan .
+docker run --rm hangar-scan
+```
+
+## Folder map
+
+| Folder | Contents |
+| --- | --- |
+| `config/` | `sensors.yaml` (FOV, range, resolution, noise, datasheet link per sensor), `robots.yaml` |
+| `assets/` | `hangar.stl` (the only map the pipeline reads), robot models |
+| `sim/` | world, robots, collision checks |
+| `sim/truth/` | **the only simulator code that loads the object STL** (raycasting for simulated sensors) |
+| `pipeline/` | search, view planning, pose estimation, registration, merge. Never reads the object STL |
+| `eval/` | self-scoring against the object STL (development only, never used by the pipeline) |
+| `web/` | upload/download web app and 3D viewer |
+
+## Rule compliance
+
+Only `sim/truth/` and `eval/` open the object STL. Every point in the output comes from a
+simulated sensor measurement, stitched with estimated (not ground-truth) poses.

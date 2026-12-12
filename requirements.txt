@@ -1,0 +1,10 @@
+numpy
+scipy
+trimesh
+open3d
+mujoco
+pyyaml
+fastapi
+uvicorn
+plyfile
+rtree
