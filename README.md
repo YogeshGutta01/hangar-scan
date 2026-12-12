@@ -23,12 +23,23 @@ python scripts/watch.py          # watch a scan live in a 3D window (try: bracke
 python eval/score.py object.stl scan.ply   # score any run
 ```
 
-Docker:
+Web app (upload an STL, watch it live in 3D, download the PLY and a report):
+
+```bash
+uvicorn web.app:app --port 8000          # then open http://localhost:8000
+```
+
+Docker (the same web app; the judges' local route):
 
 ```bash
 docker build -t hangar-scan .
-docker run --rm hangar-scan
+docker run -p 8000:8000 -v hangar-runs:/data hangar-scan
 ```
+
+API: `POST /runs` (multipart `file`=STL, optional `seed`) returns a run id;
+`GET /runs/{id}` status and progress; `GET /runs/{id}/scan.ply`; `GET /runs/{id}/report`;
+`WS /runs/{id}/live` streams the run's events. `python run.py ... --replay` writes the same
+`replay.jsonl` that the viewer plays.
 
 ## Folder map
 

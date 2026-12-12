@@ -31,8 +31,9 @@ def load_config():
 
 def run(object_stl: Path, out: Path, run_dir: Path, seed: int = 0, verbose=True, hooks=None):
     """hooks (optional, for viewers): dict with any of
-    on_patrol(unit_index, xy, yaw, t, new_points), on_found(model),
-    on_ground(unit_name, points_cam, est_T, xy, yaw, t), on_crane(points_cam, est_T, xyz, t)."""
+    on_patrol(unit_index, xy, yaw, t, new_points), on_found(model), on_trackers(spots_xy),
+    on_ground(unit_name, points_cam, est_T, xy, yaw, t), on_crane(points_cam, est_T, xyz, t),
+    on_phase(name, label), on_log(run_log) (see web/replay.py)."""
     import numpy as np
 
     from pipeline.execute import scan_with_crane, scan_with_ground_unit, split_views
@@ -58,6 +59,9 @@ def run(object_stl: Path, out: Path, run_dir: Path, seed: int = 0, verbose=True,
     log = RunLog(run_dir / "run_log.jsonl")
     log.event("start", object=str(object_stl), seed=seed)
     say = print if verbose else (lambda *a, **k: None)
+    phase = hooks.get("on_phase") or (lambda *a: None)
+    if hooks.get("on_log"):
+        hooks["on_log"](log)
 
     # --- simulator side: build the world (the only place the object STL is opened) --------
     world = World(HANGAR_STL, object_stl, cfgs, seed=seed)
@@ -71,6 +75,7 @@ def run(object_stl: Path, out: Path, run_dir: Path, seed: int = 0, verbose=True,
     hmap = HangarMap(HANGAR_STL)
     t0 = time.perf_counter()
     SEARCH_S = 10.0
+    phase("search", "Search: overview lidars")
     model, _ = find_object(world, hmap, seconds=SEARCH_S)
     for a in units + [crane]:
         a.agent.t = SEARCH_S
@@ -78,6 +83,7 @@ def run(object_stl: Path, out: Path, run_dir: Path, seed: int = 0, verbose=True,
     patrol_collisions = 0
     if model is None:
         say("search: overview lidars see nothing -> floor patrol with both ground units")
+        phase("patrol", "Search: floor patrol with both ground units")
         model, info = patrol(units, hmap, on_step=hooks.get("on_patrol"))
         how = f"floor patrol ({info['frames']} depth frames)"
         patrol_collisions = info["collisions"]
@@ -93,6 +99,7 @@ def run(object_stl: Path, out: Path, run_dir: Path, seed: int = 0, verbose=True,
     if hooks.get("on_found"):
         hooks["on_found"](model)
 
+    phase("plan", "Planning views from the coarse model")
     # ground units: side and low views, split between the two units
     big = np.linalg.norm(model.aabb_max[:2] - model.aabb_min[:2]) > 8.0
     # small objects: shell rings around the box PLUS surface-driven views, which add the
@@ -112,6 +119,9 @@ def run(object_stl: Path, out: Path, run_dir: Path, seed: int = 0, verbose=True,
     base_xy = [units[0].base_for(T)[0] for T in views_a + views_b]
     spots, tcov = choose_spots(model, hmap, cam_xyz, base_xy)
     world.install_trackers(spots)
+    if hooks.get("on_trackers"):
+        hooks["on_trackers"](spots)
+    phase("trackers", "Setting down and referencing laser trackers")
     order = sorted(range(len(spots)), key=lambda k: np.linalg.norm(spots[k] - units[0].base_xy))
     for k, j in enumerate(order):
         u = units[0] if k < 2 else units[1]
@@ -123,6 +133,7 @@ def run(object_stl: Path, out: Path, run_dir: Path, seed: int = 0, verbose=True,
     say(f"trackers: {len(spots)} set down at {np.round(spots, 1).tolist()}; they see "
         f"{100 * tcov:.0f}% of the planned camera positions; ready at {t_ready / 60:.1f} min")
 
+    phase("scan", "Scanning: two ground units + crane head")
     caps, stats = [], {}
     for u, v in zip(units, (views_a, views_b)):
         hook = hooks.get("on_ground")
@@ -145,10 +156,12 @@ def run(object_stl: Path, out: Path, run_dir: Path, seed: int = 0, verbose=True,
     for _, _, src in caps:
         k = "tracker" if src.startswith("tracker") else src
         srcs[k] = srcs.get(k, 0) + 1
+    phase("register", "Registering captures (ICP)")
     caps, rstats = refine(caps)
     if len(caps) <= 600:                     # per-capture scale fit (too slow for an aircraft yet)
         caps = refine_scale(caps)
     say(f"poses:  {srcs}; ICP on the rest: {rstats['icp_ok']} aligned, {rstats['icp_rejected']} kept at odometry")
+    phase("merge", "Merging and writing the PLY")
     cloud = stitch(caps, hmap)
     write_ply(cloud, out)
     say(f"output: {len(cloud):,} points -> {out}  ({time.perf_counter() - t0:.1f} s compute)")
@@ -165,6 +178,7 @@ def main():
     p.add_argument("--run-dir", type=Path, default=Path("runs") / time.strftime("%Y%m%d-%H%M%S"))
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--check", action="store_true", help="only validate config and hangar map")
+    p.add_argument("--replay", action="store_true", help="also write run-dir/replay.jsonl for the web viewer")
     args = p.parse_args()
 
     sensors, robots, total = load_config()
@@ -177,8 +191,15 @@ def main():
         return
     if args.object is None:
         p.error("--object is required unless --check is given")
-    result = run(args.object, args.out, args.run_dir, args.seed)
+    rec = None
+    if args.replay:
+        from web.replay import Recorder
+        rec = Recorder(args.run_dir / "replay.jsonl", seed=args.seed)
+    hooks = {**rec.hooks(), "on_log": rec.attach_log} if rec else None
+    result = run(args.object, args.out, args.run_dir, args.seed, hooks=hooks)
     (args.run_dir / "result.json").write_text(json.dumps(result, indent=2))
+    if rec:
+        rec.close(result)
 
 
 if __name__ == "__main__":

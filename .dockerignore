@@ -1,0 +1,7 @@
+runs/
+.git/
+**/__pycache__/
+*.ply
+*.pyc
+eval/results.csv
+.venv/

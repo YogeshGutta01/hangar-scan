@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hangar scan</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body class="page">
+<header>
+  <h1>Hangar scan</h1>
+  <p class="sub">Upload an object STL. The system finds it in the hangar, scans it with two ground robots,
+  a crane sensor head and three laser trackers, and returns one stitched point cloud (PLY).</p>
+</header>
+
+<main>
+<section class="card">
+  <h2>New scan</h2>
+  <form id="f">
+    <label class="file">
+      <input type="file" id="file" accept=".stl">
+      <span id="fname">Choose an STL file…</span>
+    </label>
+    <div class="row">
+      <label>Seed <input type="number" id="seed" value="0" min="0" max="9999"></label>
+      <fieldset class="mode">
+        <label><input type="radio" name="mode" value="live" checked> Live: watch it in 3D</label>
+        <label><input type="radio" name="mode" value="bg"> Background: progress bar, then download</label>
+      </fieldset>
+    </div>
+    <div class="row">
+      <button type="submit" id="go">Start scan</button>
+      <span class="or">or try a sample:</span>
+      <select id="sample">
+        <option value="tilted_plate">5 m tilted plate</option>
+        <option value="cavity_box">2 m box with a cavity</option>
+        <option value="pipe">3 m pipe</option>
+        <option value="bracket">10 cm bracket (needs a floor patrol)</option>
+      </select>
+      <button type="button" id="go-sample" class="secondary">Run sample</button>
+    </div>
+  </form>
+  <div id="job" hidden>
+    <div class="bar"><div id="fill"></div></div>
+    <p id="jlabel"></p>
+    <p id="jlinks"></p>
+  </div>
+</section>
+
+<section class="card">
+  <h2>Recent runs</h2>
+  <table id="runs"><thead><tr><th>Object</th><th>State</th><th>Sim time</th><th>Points</th><th>Collisions</th><th></th></tr></thead>
+  <tbody></tbody></table>
+</section>
+
+<section class="card small">
+  <p>Everything here is simulated: real sensors and robots (Livox Mid-360, Zivid 2+, MiR600 + FANUC CRX,
+  Leica AT960) modelled from their datasheets. The pipeline reads only the hangar STL and the simulated
+  sensor data. Your uploaded STL goes to the simulator only, which uses it to produce what the sensors
+  would see. Runs go one at a time; a 787 takes a long while.</p>
+  <p>API: <code>POST /runs</code> (multipart <code>file</code>), <code>GET /runs/{id}</code>,
+  <code>GET /runs/{id}/scan.ply</code>, <code>GET /runs/{id}/report</code>, <code>WS /runs/{id}/live</code>.</p>
+</section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const fmtMin = (s) => s ? (s / 60).toFixed(1) + " min" : "";
+$("file").onchange = () => { $("fname").textContent = $("file").files[0]?.name || "Choose an STL file…"; };
+
+async function start(url, body) {
+  $("go").disabled = $("go-sample").disabled = true;
+  try {
+    const r = await fetch(url, { method: "POST", body });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.detail || r.statusText);
+    const mode = document.querySelector("input[name=mode]:checked").value;
+    if (mode === "live") { location.href = "viewer.html?run=" + j.id; return; }
+    follow(j.id);
+  } catch (e) { alert("Could not start: " + e.message); }
+  finally { $("go").disabled = $("go-sample").disabled = false; }
+}
+
+$("f").onsubmit = (ev) => {
+  ev.preventDefault();
+  const f = $("file").files[0];
+  if (!f) { $("fname").textContent = "Pick an .stl file first"; return; }
+  const fd = new FormData(); fd.append("file", f); fd.append("seed", $("seed").value || "0");
+  start("runs", fd);
+};
+$("go-sample").onclick = () => {
+  const fd = new FormData(); fd.append("name", $("sample").value); fd.append("seed", $("seed").value || "3");
+  start("runs/sample", fd);
+};
+
+function links(id, st) {
+  const a = [`<a href="viewer.html?run=${id}">3D replay</a>`];
+  if (st === "done") a.unshift(`<a href="runs/${id}/scan.ply">Download PLY</a>`, `<a href="runs/${id}/report">Report</a>`);
+  if (st === "failed") a.push(`<a href="runs/${id}/report">Log</a>`);
+  return a.join(" · ");
+}
+
+async function follow(id) {
+  $("job").hidden = false;
+  for (;;) {
+    const s = await (await fetch("runs/" + id)).json();
+    $("fill").style.width = (100 * s.progress).toFixed(0) + "%";
+    $("fill").className = s.state === "failed" ? "bad" : "";
+    $("jlabel").textContent = `${s.name}: ${s.label}` + (s.queue_position ? ` (position ${s.queue_position})` : "")
+      + (s.sim_time_s ? `, simulated time ${fmtMin(s.sim_time_s)}` : "");
+    $("jlinks").innerHTML = links(id, s.state);
+    if (s.state === "done" || s.state === "failed") break;
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+  refresh();
+}
+
+async function refresh() {
+  const rs = await (await fetch("runs")).json();
+  $("runs").querySelector("tbody").innerHTML = rs.map((s) => {
+    const r = s.result || {};
+    return `<tr><td>${s.name.replace(/</g, "&lt;")}</td><td>${s.state === "running" ? s.label : s.state}</td>
+      <td>${fmtMin(r.sim_time_s || s.sim_time_s)}</td><td>${r.points ? r.points.toLocaleString() : ""}</td>
+      <td>${r.collisions ?? ""}</td><td>${links(s.id, s.state)}</td></tr>`;
+  }).join("") || `<tr><td colspan="6" class="muted">No runs yet.</td></tr>`;
+}
+refresh();
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>

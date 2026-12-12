@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hangar scan: 3D replay</title>
+<link rel="stylesheet" href="app.css">
+<script type="importmap">{ "imports": { "three": "./vendor/three.module.min.js" } }</script>
+</head>
+<body class="viewer">
+<canvas id="c"></canvas>
+
+<div class="hud">
+  <h1><span id="name">Hangar scan</span><span id="badge" class="badge">loading</span></h1>
+  <div class="phase" id="phase">Connecting…</div>
+  <div class="stats" id="stats"></div>
+</div>
+
+<div class="legend">
+  <div><i style="background:#ff9a1f"></i>Ground units (MiR600 + lift + CRX arm + Zivid)</div>
+  <div><i style="background:#4d8dff"></i>Crane sensor head (Zivid, looking down)</div>
+  <div><i style="background:#ff4d4d"></i>Leica AT960 laser trackers</div>
+  <div><i style="background:#5be37d"></i>Camera field of view</div>
+  <div><i style="background:#f2c200"></i>Floor patrol hits / object box</div>
+  <div><i style="background:linear-gradient(90deg,#440154,#21918c,#fde725)"></i>Scan points, coloured by height</div>
+</div>
+
+<div class="result" id="result" hidden></div>
+
+<div class="controls">
+  <button id="play">Pause</button>
+  <span class="t" id="clock">0.0 min</span>
+  <input type="range" id="scrub" min="0" max="1000" value="0">
+  <label>Speed <input type="range" id="speed" min="0" max="1000" value="630"> <span id="speedv">50×</span></label>
+  <label><input type="checkbox" id="follow" checked> Follow object</label>
+  <a href="index.html">New scan</a>
+  <span id="links"></span>
+</div>
+
+<script type="module" src="viewer.js"></script>
+</body>
+</html>

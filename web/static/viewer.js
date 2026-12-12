@@ -1,0 +1,358 @@
+// 3D replay of one run: plays replay.jsonl (finished run) or follows it as it is written (live).
+// Everything is on simulated time; the speed slider sets how many simulated seconds pass per real second.
+import * as THREE from "three";
+import { OrbitControls } from "./vendor/OrbitControls.js";
+import { STLLoader } from "./vendor/STLLoader.js";
+
+const $ = (id) => document.getElementById(id);
+const runId = new URLSearchParams(location.search).get("run");
+
+// ---------- scene ----------
+const renderer = new THREE.WebGLRenderer({ canvas: $("c"), antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0f1317);
+const camera = new THREE.PerspectiveCamera(45, 1, 0.05, 1000);
+camera.up.set(0, 0, 1);
+camera.position.set(10, -105, 70);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 0, 4);
+controls.enableDamping = true;
+scene.add(new THREE.HemisphereLight(0xffffff, 0x334455, 1.6));
+const sun = new THREE.DirectionalLight(0xffffff, 1.2);
+sun.position.set(30, -40, 60);
+scene.add(sun);
+function resize() {
+  renderer.setSize(innerWidth, innerHeight, false);
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+}
+addEventListener("resize", resize);
+resize();
+controls.addEventListener("start", () => { $("follow").checked = false; });
+
+// hangar: the only map the pipeline has
+new STLLoader().load("hangar.stl", (g) => {
+  g.computeVertexNormals();
+  scene.add(new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: 0x8090a0, transparent: true, opacity: 0.13, side: THREE.DoubleSide, depthWrite: false })));
+  scene.add(new THREE.LineSegments(new THREE.EdgesGeometry(g, 35), new THREE.LineBasicMaterial({ color: 0x4a5866, transparent: true, opacity: 0.55 })));
+});
+const grid = new THREE.GridHelper(80, 40, 0x26303a, 0x1c242c);
+grid.rotation.x = Math.PI / 2;
+scene.add(grid);
+
+// ---------- growing point clouds ----------
+function cloud(size, vertexColors, color) {
+  const geo = new THREE.BufferGeometry();
+  const o = { cap: 0, n: 0, geo, pos: null, col: null };
+  o.grow = (cap) => {
+    const pos = new Float32Array(cap * 3), col = new Float32Array(cap * 3);
+    if (o.pos) { pos.set(o.pos.subarray(0, o.n * 3)); col.set(o.col.subarray(0, o.n * 3)); }
+    o.pos = pos; o.col = col; o.cap = cap;
+    geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute("color", new THREE.BufferAttribute(col, 3));
+  };
+  o.grow(200000);
+  o.add = (flatMm, colorFn) => {
+    const k = flatMm.length / 3;
+    if (o.n + k > o.cap) o.grow(Math.max(o.cap * 2, o.n + k));
+    for (let i = 0; i < k; i++) {
+      const x = flatMm[3 * i] / 1000, y = flatMm[3 * i + 1] / 1000, z = flatMm[3 * i + 2] / 1000;
+      o.pos.set([x, y, z], (o.n + i) * 3);
+      if (colorFn) o.col.set(colorFn(z), (o.n + i) * 3);
+    }
+    o.n += k;
+    o.dirty = true;
+  };
+  o.reset = () => { o.n = 0; o.dirty = true; };
+  o.flush = () => {
+    if (!o.dirty) return;
+    geo.attributes.position.needsUpdate = true;
+    geo.attributes.color.needsUpdate = true;
+    geo.setDrawRange(0, o.n);
+    geo.computeBoundingSphere();
+    o.dirty = false;
+  };
+  o.points = new THREE.Points(geo, new THREE.PointsMaterial({ size, vertexColors, sizeAttenuation: true, ...(color !== undefined ? { color } : {}) }));
+  scene.add(o.points);
+  return o;
+}
+const scan = cloud(0.012, true);
+const hits = cloud(0.05, false, 0xf2c200);
+const VIRIDIS = [[0.267, 0.005, 0.329], [0.283, 0.141, 0.458], [0.254, 0.265, 0.53], [0.207, 0.372, 0.553], [0.164, 0.471, 0.558],
+  [0.128, 0.567, 0.551], [0.135, 0.659, 0.518], [0.267, 0.749, 0.441], [0.478, 0.821, 0.318], [0.741, 0.873, 0.15], [0.993, 0.906, 0.144]];
+let zLo = 0, zHi = 4;
+function heightColor(z) {
+  const u = Math.min(1, Math.max(0, (z - zLo) / (zHi - zLo || 1))) * (VIRIDIS.length - 1);
+  const i = Math.min(VIRIDIS.length - 2, Math.floor(u)), f = u - i;
+  return VIRIDIS[i].map((a, k) => a + (VIRIDIS[i + 1][k] - a) * f);
+}
+
+// ---------- agents ----------
+const ORANGE = 0xff9a1f, BLUE = 0x4d8dff, GREEN = 0x5be37d, RED = 0xff4d4d;
+const START = { ground_1: [-38, -34.5, 0], ground_2: [38, 34.5, Math.PI], crane: [12, 6, 17] };
+function line(color, n = 2, opts = {}) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+  const m = opts.dashed ? new THREE.LineDashedMaterial({ color, dashSize: 0.3, gapSize: 0.2 }) : new THREE.LineBasicMaterial({ color, transparent: true, opacity: opts.opacity ?? 1 });
+  const l = new (opts.segments ? THREE.LineSegments : THREE.Line)(g, m);
+  scene.add(l);
+  return l;
+}
+function setLine(l, pts) {
+  const a = l.geometry.attributes.position;
+  pts.forEach((p, i) => a.setXYZ(i, p[0], p[1], p[2]));
+  a.needsUpdate = true;
+  l.geometry.setDrawRange(0, pts.length);
+  l.geometry.computeBoundingSphere();
+  if (l.computeLineDistances) l.computeLineDistances();
+}
+function frustum(color) { return line(color, 16, { segments: true }); }
+function setFrustum(f, cam, len) {
+  // cam: 3x4 row-major [R | t]; camera looks along +z
+  const o = [cam[3], cam[7], cam[11]];
+  const c = [[-0.33, -0.27], [0.33, -0.27], [0.33, 0.27], [-0.33, 0.27]].map(([a, b]) => [
+    o[0] + len * (cam[0] * a + cam[1] * b + cam[2]), o[1] + len * (cam[4] * a + cam[5] * b + cam[6]), o[2] + len * (cam[8] * a + cam[9] * b + cam[10])]);
+  const s = [];
+  for (let i = 0; i < 4; i++) s.push(o, c[i], c[i], c[(i + 1) % 4]);
+  setLine(f, s);
+}
+const agents = {};
+function agent(name) {
+  if (agents[name]) return agents[name];
+  const crane = name === "crane";
+  const color = crane ? BLUE : ORANGE;
+  const body = new THREE.Mesh(crane ? new THREE.BoxGeometry(0.8, 0.8, 0.5) : new THREE.BoxGeometry(1.35, 0.91, 0.32),
+    new THREE.MeshLambertMaterial({ color }));
+  scene.add(body);
+  const a = { name, crane, body, track: [], dirty: false, path: line(color, 4096, { opacity: 0.5 }), arm: line(0xf2c200), fr: frustum(crane ? 0x6fa0ff : GREEN),
+    cable: crane ? line(0x888888) : null, bridge: crane ? line(0x555f6a) : null, lastCap: null };
+  const s = START[name] || [0, 0, 0];
+  a.track.push(crane ? { t: 0, x: s[0], y: s[1], z: s[2] } : { t: 0, x: s[0], y: s[1], yaw: s[2] });
+  agents[name] = a;
+  return a;
+}
+["ground_1", "ground_2", "crane"].forEach(agent);
+function lerpAngle(a, b, f) { let d = b - a; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return a + d * f; }
+function poseAt(a, t) {
+  const tr = a.track;
+  let lo = 0, hi = tr.length - 1;
+  if (t >= tr[hi].t) return { ...tr[hi], i: hi };
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (tr[m].t <= t) lo = m; else hi = m; }
+  const p = tr[lo], q = tr[hi], f = (t - p.t) / Math.max(1e-6, q.t - p.t);
+  return { x: p.x + (q.x - p.x) * f, y: p.y + (q.y - p.y) * f, z: (p.z ?? 0) + ((q.z ?? 0) - (p.z ?? 0)) * f, yaw: lerpAngle(p.yaw || 0, q.yaw || 0, f), i: lo };
+}
+
+// ---------- trackers, collisions, object box ----------
+const trackerGroup = new THREE.Group(); scene.add(trackerGroup);
+const collGroup = new THREE.Group(); scene.add(collGroup);
+let trackers = [];
+const laser = line(RED, 2, { dashed: true });
+let box = null;
+
+// ---------- events and playback ----------
+const events = [];             // sorted by t (applied in this order)
+let ai = 0;                    // events[0..ai) are applied
+let clock = 0, playing = true, eof = false, tMax = 0, dirtyAll = false, result = null, finalState = null;
+const stats = { captures: 0, collisions: 0, phase: "Connecting…" };
+const ORDER = { phase: 0, found: 1, trackers: 2, patrol: 3, capture: 3, collision: 4, result: 5 };
+
+function ingest(lines) {
+  const batch = [];
+  for (const ln of lines) {
+    if (!ln) continue;
+    let e; try { e = JSON.parse(ln); } catch { continue; }
+    if (e.e === "eof") { eof = true; finalState = e.state; continue; }
+    if (e.e === "result") { e.t = tMax; result = e; }
+    if (e.t === undefined) e.t = 0;
+    tMax = Math.max(tMax, e.t);
+    batch.push(e);
+    if (e.e === "patrol" || e.e === "capture") {
+      const a = agent(e.agent);
+      if (e.e === "patrol") a.track.push({ t: e.t, x: e.xy[0], y: e.xy[1], yaw: e.yaw });
+      else if (a.crane) a.track.push({ t: e.t, x: e.base[0], y: e.base[1], z: e.base[2], cap: e });
+      else a.track.push({ t: e.t, x: e.base[0], y: e.base[1], yaw: e.base[2], cap: e });
+      a.dirty = true;
+    }
+  }
+  if (!batch.length) return;
+  if (batch.some((e) => e.t < clock || (ai > 0 && e.t < events[ai - 1].t))) dirtyAll = true;
+  events.push(...batch);
+  events.sort((p, q) => p.t - q.t || ORDER[p.e] - ORDER[q.e]);
+  for (const a of Object.values(agents)) if (a.dirty) { a.track.sort((p, q) => p.t - q.t); }
+}
+
+function apply(e) {
+  switch (e.e) {
+    case "phase": stats.phase = e.label; break;
+    case "found": {
+      const [x0, y0, z0] = e.min, [x1, y1, z1] = e.max;
+      zLo = Math.max(0, z0 - 0.05); zHi = Math.max(zLo + 0.3, z1 + 0.05);
+      if (box) scene.remove(box);
+      box = new THREE.Box3Helper(new THREE.Box3(new THREE.Vector3(x0, y0, z0), new THREE.Vector3(x1, y1, z1)), 0xf2c200);
+      scene.add(box);
+      focus = { c: new THREE.Vector3((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), r: Math.max(x1 - x0, y1 - y0, z1 - z0) };
+      break;
+    }
+    case "trackers":
+      trackerGroup.clear();
+      trackers = e.xy;
+      for (const [x, y] of e.xy) {
+        const m = new THREE.Mesh(new THREE.ConeGeometry(0.25, 0.5, 16), new THREE.MeshLambertMaterial({ color: RED }));
+        m.rotation.x = -Math.PI / 2; m.position.set(x, y, 1.6);
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.35), new THREE.MeshLambertMaterial({ color: 0x999999 }));
+        leg.rotation.x = Math.PI / 2; leg.position.set(x, y, 0.68);
+        trackerGroup.add(m, leg);
+      }
+      break;
+    case "patrol": if (e.pts.length) hits.add(e.pts); break;
+    case "capture": scan.add(e.pts, heightColor); stats.captures++; agents[e.agent].lastCap = e; break;
+    case "collision": {
+      stats.collisions++;
+      const s = new THREE.Mesh(new THREE.SphereGeometry(0.3, 16, 12), new THREE.MeshBasicMaterial({ color: RED }));
+      if (e.point) s.position.set(...e.point);
+      collGroup.add(s);
+      break;
+    }
+  }
+}
+
+function resetScene() {
+  scan.reset(); hits.reset(); collGroup.clear(); trackerGroup.clear(); trackers = [];
+  if (box) { scene.remove(box); box = null; }
+  stats.captures = 0; stats.collisions = 0; stats.phase = "Starting";
+  for (const a of Object.values(agents)) a.lastCap = null;
+  ai = 0;
+}
+
+let focus = null;
+function step(dtReal) {
+  const speed = Math.round(Math.pow(500, $("speed").value / 1000));
+  $("speedv").textContent = speed + "×";
+  if (playing) {
+    clock += dtReal * speed;
+    const limit = eof ? tMax : Math.max(0, tMax);
+    if (clock >= limit) { clock = limit; if (eof && ai >= events.length) playing = false, $("play").textContent = "Replay"; }
+  }
+  if (dirtyAll) { resetScene(); dirtyAll = false; }
+  while (ai < events.length && events[ai].t <= clock) apply(events[ai++]);
+  scan.flush(); hits.flush();
+
+  for (const a of Object.values(agents)) {
+    const p = poseAt(a, clock);
+    if (a.crane) {
+      a.body.position.set(p.x, p.y, p.z + 0.25);
+      setLine(a.cable, [[p.x, p.y, p.z + 0.5], [p.x, p.y, 20]]);
+      setLine(a.bridge, [[p.x, -36, 20], [p.x, 36, 20]]);
+    } else {
+      a.body.position.set(p.x, p.y, 0.2);
+      a.body.rotation.z = p.yaw;
+    }
+    // path so far
+    const pts = a.track.slice(0, p.i + 1).map((q) => [q.x, q.y, a.crane ? q.z + 0.25 : 0.05]);
+    pts.push([p.x, p.y, a.crane ? p.z + 0.25 : 0.05]);
+    setLine(a.path, pts.slice(-4096));
+    // arm and camera at the most recent capture, while the unit is still there
+    const c = a.lastCap;
+    const near = c && clock - c.t < 6 && Math.hypot(p.x - c.base[0], p.y - c.base[1]) < 0.05;
+    a.arm.visible = a.fr.visible = !!near;
+    if (near) {
+      if (!a.crane) setLine(a.arm, [[p.x, p.y, 1.0], [c.cam[3], c.cam[7], c.cam[11]]]);
+      else a.arm.visible = false;
+      setFrustum(a.fr, c.cam, a.crane ? 1.6 : 0.9);
+    }
+  }
+  // laser line from the nearest tracker to the newest capture
+  const last = [...Object.values(agents)].map((a) => a.lastCap).filter(Boolean).sort((p, q) => q.t - p.t)[0];
+  laser.visible = !!(last && trackers.length && clock - last.t < 3);
+  if (laser.visible) {
+    const o = [last.cam[3], last.cam[7], last.cam[11]];
+    const tr = trackers.reduce((b, s) => (Math.hypot(s[0] - o[0], s[1] - o[1]) < Math.hypot(b[0] - o[0], b[1] - o[1]) ? s : b));
+    setLine(laser, [[tr[0], tr[1], 1.6], o]);
+  }
+
+  if (focus && $("follow").checked) {
+    const d = Math.max(4, focus.r * 2.2 + 3);
+    const want = focus.c.clone().add(new THREE.Vector3(Math.sin(clock / 400) * d * 0.7, -Math.cos(clock / 400) * d * 0.7, d * 0.55));
+    controls.target.lerp(focus.c, 0.04);
+    camera.position.lerp(want, 0.03);
+  }
+
+  // HUD
+  $("clock").textContent = (clock / 60).toFixed(1) + " / " + (tMax / 60).toFixed(1) + " min";
+  if (!scrubbing) $("scrub").value = tMax ? Math.round(1000 * clock / tMax) : 0;
+  $("phase").textContent = stats.phase;
+  $("stats").innerHTML = `simulated time <b>${(clock / 60).toFixed(1)} min</b> · captures <b>${stats.captures}</b> · points shown <b>${(scan.n + hits.n).toLocaleString()}</b> · collisions <b style="color:${stats.collisions ? "#ff4d4d" : "inherit"}">${stats.collisions}</b>`;
+  const done = eof && ai >= events.length;
+  $("badge").textContent = eof ? (finalState === "failed" ? "failed" : "replay") : "live";
+  $("badge").className = "badge" + (eof ? "" : " live");
+  if (done && result && !$("result").dataset.shown) {
+    $("result").dataset.shown = 1;
+    if (!result.self_score) fetch(`runs/${runId}`).then((r) => r.json()).then((s) => {
+      if (s.result?.self_score) { result = { ...result, ...s.result }; delete $("result").dataset.shown; }
+    });
+    $("result").hidden = false;
+    const s = result.self_score;
+    $("result").innerHTML = result.found
+      ? `<b>Result</b><br>${(result.points || 0).toLocaleString()} points in the PLY<br>${result.captures} captures, ${(result.sim_time_s / 60).toFixed(1)} min simulated<br>${result.collisions} collisions` + (s ? `<br>self-score: ${(100 * s.coverage_3mm).toFixed(1)}% within 3 mm` : "")
+      : "<b>Result</b><br>The object was not found.";
+  }
+}
+
+// ---------- controls ----------
+let scrubbing = false;
+$("play").onclick = () => {
+  if (!playing && eof && clock >= tMax) { clock = 0; dirtyAll = true; }
+  playing = !playing;
+  $("play").textContent = playing ? "Pause" : "Play";
+};
+$("scrub").addEventListener("pointerdown", () => { scrubbing = true; });
+$("scrub").addEventListener("pointerup", () => { scrubbing = false; });
+$("scrub").oninput = () => {
+  const t = tMax * $("scrub").value / 1000;
+  if (t < clock) dirtyAll = true;
+  clock = t;
+};
+
+// ---------- data feed: WebSocket (live), with a plain download as the fallback ----------
+async function loadFile() {
+  const r = await fetch(`runs/${runId}/replay.jsonl`);
+  if (!r.ok) { stats.phase = "No replay for this run yet"; return; }
+  ingest((await r.text()).split("\n"));
+  eof = true;
+}
+let received = 0;
+function connect() {
+  const u = new URL(`runs/${runId}/live`, location.href);
+  u.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+  const ws = new WebSocket(u);
+  let got = false, seen = 0;
+  ws.onmessage = (m) => {
+    got = true;
+    let ls = m.data.split("\n");
+    // after a reconnect the server starts from the top again: skip what we already have
+    const skip = Math.max(0, Math.min(ls.length, received - seen));
+    seen += ls.length;
+    ls = ls.slice(skip);
+    received += ls.length;
+    ingest(ls);
+  };
+  ws.onerror = () => { if (!got) loadFile(); };
+  ws.onclose = () => { if (got && !eof) setTimeout(connect, 2000); };
+}
+if (!runId) stats.phase = "No run selected: start one from the upload page";
+else {
+  connect();
+  fetch(`runs/${runId}`).then((r) => r.json()).then((s) => {
+    $("name").textContent = s.name || "Hangar scan";
+    $("links").innerHTML = `<a href="runs/${runId}/scan.ply">PLY</a> · <a href="runs/${runId}/report">Report</a>`;
+  });
+}
+
+let prev = performance.now();
+renderer.setAnimationLoop((now) => {
+  step(Math.min(0.1, (now - prev) / 1000));
+  prev = now;
+  controls.update();
+  renderer.render(scene, camera);
+});

@@ -5,7 +5,8 @@ open3d
 mujoco
 pyyaml
 fastapi
-uvicorn
+uvicorn[standard]
+python-multipart
 plyfile
 rtree
 python-fcl
