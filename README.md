@@ -18,6 +18,7 @@ Step checks:
 python scripts/step2_demo.py     # simulated camera, lidar and collision log
 python scripts/step3_demo.py     # lidar search on 5 test objects
 python scripts/step4_demo.py     # gate 1: STL in, PLY out, scored
+python scripts/watch.py          # watch a scan live in a 3D window
 python eval/score.py object.stl scan.ply   # score any run
 ```
 

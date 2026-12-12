@@ -43,7 +43,7 @@ def _base_samples(xy, yaw, fx=1.35, fy=0.91, h=1.32):
     return np.array(pts)
 
 
-def scan_with_ground_unit(unit, views, model, hmap, min_drive_m=0.3):
+def scan_with_ground_unit(unit, views, model, hmap, min_drive_m=0.3, on_capture=None):
     cmap = ClearanceMap(model, hmap)
     captures, skipped = [], {"reach": 0, "planner_unsafe": 0, "collision": 0}
     for cam_T in views:
@@ -62,4 +62,6 @@ def scan_with_ground_unit(unit, views, model, hmap, min_drive_m=0.3):
             continue
         pts, est_T = unit.capture(cam_T)
         captures.append((pts, est_T))
+        if on_capture is not None:  # viewer hook: (points in camera frame, estimated pose, base pose)
+            on_capture(pts, est_T, xy, yaw, unit.agent.t)
     return captures, skipped
