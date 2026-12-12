@@ -6,9 +6,9 @@ surface itself:
 
 1. Thin the overview-lidar object points to one target per `spacing` m (0.5 m ~ the M130
    footprint at 1 m with overlap) and estimate a normal for each from its neighbours.
-2. Orient each normal towards free space (the side the lidars saw through). For surfaces
-   whose back side is still unknown (e.g. the underside of a wing, seen only from above) a
-   second target is added on the back side, facing the other way.
+2. Orient each normal towards free space (the side the lidars saw through). For thin parts
+   whose back side is still unknown (e.g. the underside of a wing, seen only from above, with
+   free space seen 1.5 m below it) a second target is added on the back side.
 3. Camera = target + standoff * normal. If that is above what the arm can reach, the camera
    is lowered to the reach limit and looks up at the target, as long as the range and the
    incidence angle stay inside the camera's limits.
@@ -45,7 +45,10 @@ def surface_views(model, spacing=0.5, standoff=1.0, min_cam_z=0.25, max_cam_z=2.
     N[flip] *= -1
     out_s, in_s = np.where(flip, in_s, out_s), np.where(flip, out_s, in_s)
     targets = [(P, N)]
-    back = in_s == CoarseModel.UNKNOWN                       # thin part, far side never seen
+    # far side never seen: add it only for thin parts, i.e. where the lidars saw through to
+    # free space 1.5 m behind the surface (a wing), not inside a closed body (a fuselage)
+    far = _state_at(model, P - 1.5 * N)
+    back = (in_s == CoarseModel.UNKNOWN) & (far == CoarseModel.FREE)
     targets.append((P[back], -N[back]))
     views, c = [], (model.aabb_min + model.aabb_max) / 2
     cos_max = np.cos(np.radians(max_incidence_deg))

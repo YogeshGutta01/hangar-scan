@@ -45,6 +45,9 @@ class CraneHead:
         self.cc = CollisionChecker(hangar, obj)
         self.head_mesh = trimesh.creation.box(HEAD_SIZE)
         self.captures = 0
+        from sim.world import hand_eye
+        self.he_true, self.he_cal = hand_eye(self.rng)
+        self.pose_sources = {"tracker": 0, "odometry": 0}
 
     def head_T(self, cam_xyz):
         T = np.eye(4)
@@ -74,7 +77,8 @@ class CraneHead:
         return not hits
 
     def capture(self):
-        """Capture at the current position. Returns (points in camera frame, estimated pose)."""
+        """Capture at the current position. Returns (points in camera frame, estimated pose,
+        pose source): the tracker's T-Mac measurement if a tracker sees it, else encoders."""
         cmd = down_pose(self.pos)
         sxy, sz, stilt, syaw = self.err
         E = np.eye(4)
@@ -87,4 +91,9 @@ class CraneHead:
         pts = self.world.capture_mobile(self.cam, true)
         self.agent.spend(self.capture_time, "capture", agent_cam=self.cam, n=len(pts))
         self.captures += 1
-        return pts, cmd
+        est, ti = self.world.tracked_pose(true, self.he_true, self.he_cal)
+        if est is None:
+            self.pose_sources["odometry"] += 1
+            return pts, cmd, "odometry"
+        self.pose_sources["tracker"] += 1
+        return pts, est, f"tracker_{ti}"

@@ -41,6 +41,8 @@ def run(object_stl: Path, out: Path, run_dir: Path, seed: int = 0, verbose=True,
     from pipeline.plan_basic import shell_views
     from pipeline.plan_crane import crane_views
     from pipeline.plan_surface import surface_views
+    from pipeline.register import refine, refine_scale
+    from pipeline.trackers import choose_spots
     from pipeline.search import find_object, overview_lidar_poses
     from pipeline.stitch_basic import stitch
     from sim.clock import RunLog
@@ -93,7 +95,34 @@ def run(object_stl: Path, out: Path, run_dir: Path, seed: int = 0, verbose=True,
 
     # ground units: side and low views, split between the two units
     big = np.linalg.norm(model.aabb_max[:2] - model.aabb_min[:2]) > 8.0
-    views_a, views_b = split_views(surface_views(model) if big else shell_views(model), model)
+    # small objects: shell rings around the box PLUS surface-driven views, which add the
+    # back sides the lidars never saw (e.g. the underside of a plate)
+    views_a, views_b = split_views(surface_views(model) if big else shell_views(model) + surface_views(model), model)
+    # crane: top-down views. Skipped when the arms can already look down on the top (low
+    # objects): lowering the head from 17 m takes minutes.
+    GROUND_MAX_CAM_Z = 2.6
+    if model.aabb_max[2] + 1.0 <= GROUND_MAX_CAM_Z:
+        stations, travel_z = np.zeros((0, 3)), None
+    else:
+        stations, travel_z = crane_views(model, crane)
+
+    # laser trackers: pick 3 spots that see the planned cameras; the AMRs set the stands
+    # down, then each tracker references itself to the hangar's wall nests
+    cam_xyz = [T[:3, 3] for T in views_a + views_b] + [tuple(p) for p in stations]
+    base_xy = [units[0].base_for(T)[0] for T in views_a + views_b]
+    spots, tcov = choose_spots(model, hmap, cam_xyz, base_xy)
+    world.install_trackers(spots)
+    order = sorted(range(len(spots)), key=lambda k: np.linalg.norm(spots[k] - units[0].base_xy))
+    for k, j in enumerate(order):
+        u = units[0] if k < 2 else units[1]
+        u.drive_to(spots[j], 0.0)
+        u.agent.spend(60.0, "set_down_tracker", spot=np.round(spots[j], 2).tolist())
+    t_ready = max(a.agent.t for a in units + [crane]) + 120.0     # referencing to wall nests
+    for a in units + [crane]:
+        a.agent.t = t_ready
+    say(f"trackers: {len(spots)} set down at {np.round(spots, 1).tolist()}; they see "
+        f"{100 * tcov:.0f}% of the planned camera positions; ready at {t_ready / 60:.1f} min")
+
     caps, stats = [], {}
     for u, v in zip(units, (views_a, views_b)):
         hook = hooks.get("on_ground")
@@ -101,13 +130,7 @@ def run(object_stl: Path, out: Path, run_dir: Path, seed: int = 0, verbose=True,
                                       on_capture=(lambda *a, _n=u.name: hook(_n, *a)) if hook else None)
         caps += c
         stats[u.name] = (len(c), len(v), sk)
-    # crane: top-down views, in parallel with the ground units. Skipped when the arms can
-    # already look down on the top (low objects): lowering the head from 17 m takes minutes.
-    GROUND_MAX_CAM_Z = 2.6
-    if model.aabb_max[2] + 1.0 <= GROUND_MAX_CAM_Z:
-        stations, travel_z = np.zeros((0, 3)), None
-    else:
-        stations, travel_z = crane_views(model, crane)
+    # crane, in parallel with the ground units
     c, sk = scan_with_crane(crane, stations, travel_z, model, hmap, on_capture=hooks.get("on_crane"))
     caps += c
     stats["crane"] = (len(c), len(stations), sk)
@@ -118,12 +141,21 @@ def run(object_stl: Path, out: Path, run_dir: Path, seed: int = 0, verbose=True,
     say(f"time:   {t_end / 60:.1f} min simulated (ground {units[0].agent.t / 60:.1f} / "
         f"{units[1].agent.t / 60:.1f}, crane {crane.agent.t / 60:.1f}); collisions {ncol}")
 
+    srcs = {}
+    for _, _, src in caps:
+        k = "tracker" if src.startswith("tracker") else src
+        srcs[k] = srcs.get(k, 0) + 1
+    caps, rstats = refine(caps)
+    if len(caps) <= 600:                     # per-capture scale fit (too slow for an aircraft yet)
+        caps = refine_scale(caps)
+    say(f"poses:  {srcs}; ICP on the rest: {rstats['icp_ok']} aligned, {rstats['icp_rejected']} kept at odometry")
     cloud = stitch(caps, hmap)
     write_ply(cloud, out)
     say(f"output: {len(cloud):,} points -> {out}  ({time.perf_counter() - t0:.1f} s compute)")
     log.event("end", result="ok", points=len(cloud), sim_time_s=t_end, captures=len(caps))
     return {"found": True, "captures": len(caps), "sim_time_s": t_end, "points": len(cloud),
-            "crane_captures": stats["crane"][0], "collisions": ncol, "found_by": how}
+            "crane_captures": stats["crane"][0], "collisions": ncol, "found_by": how,
+            "tracker_posed": srcs.get("tracker", 0), "tracker_view_coverage": round(tcov, 3)}
 
 
 def main():

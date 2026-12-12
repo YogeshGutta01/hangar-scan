@@ -1,4 +1,4 @@
-"""Step 6 check: floor patrol, two ground units in parallel, crane sensor head.
+"""Step 6-7 check: floor patrol, two ground units in parallel, crane sensor head, laser-tracker poses.
 
     python scripts/step6_demo.py
 
@@ -37,6 +37,6 @@ for name, seed, wall, before in CASES:
     rows.append((label, before, now, res.get("collisions", 0)))
     print()
 
-print(f"{'case':24s} {'Step 5':20s} {'Step 6':40s} collisions")
+print(f"{'case':24s} {'Step 5':20s} {'now':40s} collisions")
 for r in rows:
     print(f"{r[0]:24s} {r[1]:20s} {r[2]:40s} {r[3]}")

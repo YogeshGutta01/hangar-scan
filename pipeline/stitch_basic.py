@@ -22,7 +22,7 @@ def stitch(captures, hmap, structure_margin=0.05, voxel=0.003, chunk=50):
     voxels, statistical outliers) and merged into the running cloud."""
     merged = o3d.geometry.PointCloud()
     for i in range(0, len(captures), chunk):
-        parts = [transform(T, p.astype(np.float64)) for p, T in captures[i:i + chunk] if len(p)]
+        parts = [transform(c[1], c[0].astype(np.float64)) for c in captures[i:i + chunk] if len(c[0])]
         if not parts:
             continue
         pts = np.vstack(parts)

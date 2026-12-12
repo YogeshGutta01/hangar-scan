@@ -23,34 +23,30 @@ class ClearanceMap:
         self.tree = cKDTree(obst) if len(obst) else None
         self.hmap, self.clear = hmap, clearance
         self.half_voxel = model.voxel * 0.87
-        # 2D map of anything low enough to hit the AMR body (1.32 m incl. lift and folded arm).
-        # Seen surfaces up to 0.6 m above the body count too: the underside of an engine or a
-        # belly below them is usually in lidar shadow.
-        low = np.vstack([occ[occ[:, 2] < self.BODY_TOP + 0.6], unk[unk[:, 2] < self.BODY_TOP + clearance]])
-        # Overhangs: a column with something seen above it is only drivable if the space under
-        # it (from 0.25 m up to the body top + clearance) was seen FREE. Under an engine or a
-        # wing root the lidars usually see nothing, so the AMR must not go there.
-        v = model.voxel
-        kz0 = int(np.ceil((0.25 - model.origin[2]) / v))
-        kz1 = int(np.ceil((self.BODY_TOP + clearance - model.origin[2]) / v))
-        has_occ = (model.state == CoarseModel.OCCUPIED).any(axis=2)
-        unseen_low = (model.state[:, :, max(kz0, 0):max(kz1, 1)] != CoarseModel.FREE).any(axis=2)
-        cols = np.argwhere(has_occ & unseen_low)
-        cols_xy = model.origin[:2] + (cols + 0.5) * v
-        low2 = np.vstack([low[:, :2], cols_xy]) if len(cols_xy) else low[:, :2]
-        self.low2d = cKDTree(low2) if len(low2) else None
+        # 2D maps of anything low enough to hit the AMR body (1.32 m incl. lift and folded arm).
+        # Seen surfaces up to 1.5 m above the body get a wider berth (1.0 m): the underside of
+        # an engine or a belly below them is in lidar shadow and bulges out of sight.
+        hi_occ = occ[occ[:, 2] < self.BODY_TOP + 1.5]
+        lo_unk = unk[unk[:, 2] < self.BODY_TOP + clearance]
+        self.low_occ2d = cKDTree(hi_occ[:, :2]) if len(hi_occ) else None
+        self.low_unk2d = cKDTree(lo_unk[:, :2]) if len(lo_unk) else None
+        self.overhang_berth = 1.0
 
     BODY_TOP = 1.32
 
     def body_ok(self, xy, yaw, fx=1.35, fy=0.91, step=0.1):
         """Whole AMR footprint (10 cm grid) clear of low obstacles by `clearance`."""
-        if self.low2d is None:
-            return True
         u, v = np.meshgrid(np.arange(-fx / 2, fx / 2 + 1e-6, step), np.arange(-fy / 2, fy / 2 + 1e-6, step))
         c, s = np.cos(yaw), np.sin(yaw)
         pts = np.stack([xy[0] + c * u.ravel() - s * v.ravel(), xy[1] + s * u.ravel() + c * v.ravel()], 1)
-        d, _ = self.low2d.query(pts)
-        return bool((d > self.clear + self.half_voxel).all())
+        ok = True
+        if self.low_occ2d is not None:
+            d, _ = self.low_occ2d.query(pts)
+            ok &= bool((d > self.overhang_berth).all())
+        if self.low_unk2d is not None:
+            d, _ = self.low_unk2d.query(pts)
+            ok &= bool((d > self.clear + self.half_voxel).all())
+        return ok
 
     def ok_points(self, pts):
         lifted = pts.copy()
@@ -89,8 +85,8 @@ def scan_with_ground_unit(unit, views, model, hmap, min_drive_m=0.3, on_capture=
         if not unit.execute_pose(cam_T, xy, yaw):  # simulator: collision detected and logged
             skipped["collision"] += 1
             continue
-        pts, est_T = unit.capture(cam_T)
-        captures.append((compact(pts), est_T))
+        pts, est_T, src = unit.capture(cam_T)
+        captures.append((compact(pts), est_T, src))
         if on_capture is not None:  # viewer hook: (points in camera frame, estimated pose, base pose)
             on_capture(pts, est_T, xy, yaw, unit.agent.t)
     return captures, skipped
@@ -111,8 +107,8 @@ def scan_with_crane(crane, stations, travel_z, model, hmap, on_capture=None):
         if not crane.move_to(p, travel_z=travel_z(crane.pos, p)):
             skipped["collision"] += 1
             continue
-        pts, est_T = crane.capture()
-        captures.append((compact(pts), est_T))
+        pts, est_T, src = crane.capture()
+        captures.append((compact(pts), est_T, src))
         if on_capture is not None:
             on_capture(pts, est_T, p, crane.agent.t)
     return captures, skipped

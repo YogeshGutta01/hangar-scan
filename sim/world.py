@@ -13,6 +13,15 @@ from sim.sensors import make_sensor
 from sim.truth.scene import TruthScene
 
 
+def hand_eye(rng, pos_sigma_m=0.00005, ang_sigma_deg=0.003):
+    """T-Mac mounted 0.10 m above and 0.12 m behind the camera (camera frame: z forward,
+    y down). Returns (true, calibrated) camera_T_tmac; calibration is the Zivid board +
+    tracker hand-eye routine, leaving a small fixed error."""
+    T = np.eye(4)
+    T[:3, 3] = (0.0, -0.10, -0.12)
+    return T, _perturb(T, rng, pos_sigma_m, ang_sigma_deg)
+
+
 def _perturb(T, rng, pos_sigma_m, ang_sigma_deg):
     from scipy.spatial.transform import Rotation as R
     E = np.eye(4)
@@ -52,6 +61,24 @@ class World:
         points (sensor frame) and its own pose estimate."""
         self._true_pose[name] = true_world_T_sensor
         return self._sensors[name].capture(self._scene, true_world_T_sensor)
+
+    # ---- laser trackers ---------------------------------------------------------------------
+    def install_trackers(self, xys, cfg_id="laser_tracker"):
+        from sim.tracker import TrackerNetwork
+        self.trackers = TrackerNetwork(self._scene, self.sensor_cfgs[cfg_id], self._rng)
+        for xy in xys:
+            self.trackers.install(xy)
+
+    def tracked_pose(self, true_world_T_cam, cam_T_tmac_true, cam_T_tmac_cal):
+        """Camera pose from the tracker: measure the T-Mac, then apply the CALIBRATED
+        hand-eye transform. Returns (estimated world_T_cam, tracker index) or (None, None)."""
+        t = getattr(self, "trackers", None)
+        if t is None or not t.heads:
+            return None, None
+        M, i = t.measure(true_world_T_cam @ cam_T_tmac_true)
+        if M is None:
+            return None, None
+        return M @ np.linalg.inv(cam_T_tmac_cal), i
 
     @property
     def collision_meshes(self):

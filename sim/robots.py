@@ -58,6 +58,9 @@ class GroundUnit:
         self.true_base = np.eye(4)
         self.cam_xyz = None
         self.captures = 0
+        from sim.world import hand_eye
+        self.he_true, self.he_cal = hand_eye(self.rng)
+        self.pose_sources = {"tracker": 0, "odometry": 0}
         self.depths = [f"{name}_d435_left", f"{name}_d435_right"]
         for dname in self.depths:
             world.install_mobile(dname, "amr_depth_cam")
@@ -138,7 +141,8 @@ class GroundUnit:
 
     def capture(self, cam_T_cmd):
         """Move the arm to the commanded camera pose (relative to the base) and capture.
-        Returns (points in camera frame, estimated world pose of the camera)."""
+        Returns (points in camera frame, estimated world pose of the camera, pose source):
+        the laser tracker's T-Mac measurement when a tracker sees it, else odometry."""
         d = 0.0 if self.cam_xyz is None else float(np.linalg.norm(cam_T_cmd[:3, 3] - self.cam_xyz))
         self.agent.spend(d / self.tcp_speed + 1.0, "arm_move")
         self.cam_xyz = cam_T_cmd[:3, 3].copy()
@@ -148,4 +152,9 @@ class GroundUnit:
         pts = self.world.capture_mobile(self.cam, true_cam)
         self.agent.spend(self.capture_time, "capture", n=len(pts))
         self.captures += 1
-        return pts, cam_T_cmd
+        est, ti = self.world.tracked_pose(true_cam, self.he_true, self.he_cal)
+        if est is None:                      # no tracker sees the T-Mac: odometry + arm
+            self.pose_sources["odometry"] += 1
+            return pts, cam_T_cmd, "odometry"
+        self.pose_sources["tracker"] += 1
+        return pts, est, f"tracker_{ti}"
