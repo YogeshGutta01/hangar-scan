@@ -6,23 +6,33 @@ import open3d as o3d
 from sim.poses import transform
 
 
-def compact(pts, voxel=0.002):
-    """Thin one capture to one point per 2 mm voxel (sensor frame) and store as float32.
-    Keeps memory bounded on large scans (thousands of captures); the 3 mm scoring
-    threshold is unaffected."""
+def compact(pts, voxel=0.003):
+    """Thin one capture to one point per 3 mm voxel (sensor frame) and store as float32.
+    Keeps memory bounded on large scans (thousands of captures). Every surface point stays
+    within ~2 mm of a kept point, inside the 3 mm scoring threshold."""
     if len(pts) == 0:
         return pts.astype(np.float32)
     pc = o3d.geometry.PointCloud(o3d.utility.Vector3dVector(pts)).voxel_down_sample(voxel)
     return np.asarray(pc.points, dtype=np.float32)
 
 
-def stitch(captures, hmap, structure_margin=0.05, voxel=0.003):
-    parts = [transform(T, p.astype(np.float64)) for p, T in captures if len(p)]
-    pts = np.vstack(parts) if parts else np.zeros((0, 3))
-    if len(pts) == 0:
-        return pts
-    pts = pts[hmap.distance_to_structure(pts) > structure_margin]   # drop floor / walls
-    pc = o3d.geometry.PointCloud(o3d.utility.Vector3dVector(pts))
-    pc = pc.voxel_down_sample(voxel)
-    pc, _ = pc.remove_statistical_outlier(nb_neighbors=20, std_ratio=2.0)
-    return np.asarray(pc.points)
+def stitch(captures, hmap, structure_margin=0.05, voxel=0.003, chunk=50):
+    """Place captures at their estimated poses and merge, in chunks so that thousands of
+    captures (an aircraft) fit in memory: each chunk is cleaned (structure removed, 3 mm
+    voxels, statistical outliers) and merged into the running cloud."""
+    merged = o3d.geometry.PointCloud()
+    for i in range(0, len(captures), chunk):
+        parts = [transform(T, p.astype(np.float64)) for p, T in captures[i:i + chunk] if len(p)]
+        if not parts:
+            continue
+        pts = np.vstack(parts)
+        pts = pts[hmap.distance_to_structure(pts) > structure_margin]   # drop floor / walls
+        if len(pts) == 0:
+            continue
+        pc = o3d.geometry.PointCloud(o3d.utility.Vector3dVector(pts)).voxel_down_sample(voxel)
+        pc, _ = pc.remove_statistical_outlier(nb_neighbors=20, std_ratio=2.0)
+        merged += pc
+        if (i // chunk) % 10 == 9:
+            merged = merged.voxel_down_sample(voxel)
+    merged = merged.voxel_down_sample(voxel)
+    return np.asarray(merged.points)

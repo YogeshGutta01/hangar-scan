@@ -3,7 +3,7 @@
 From the coarse model we build a height map on a 10 cm grid:
   * surface top = highest OCCUPIED voxel in each column (where there is something to scan)
   * clearance top = highest occupied voxel OR unknown voxel within 0.4 m of one (what the head must stay above)
-Camera stations sit on a grid with ~30 % overlap of the L110 footprint (1.09 x 0.85 m at
+Camera stations sit on a grid with 15 % overlap of the L110 footprint (1.09 x 0.85 m at
 1.1 m). Each station's height is the highest seen surface in its field of view plus the
 1.1 m standoff, raised if needed so the head clears everything (incl. unknown space) 0.5 m
 below it. The head steps down in terraces over lower parts.
@@ -28,7 +28,7 @@ def height_maps(model: CoarseModel, cell=0.10, unknown_margin=0.4):
     return lo, cell, surf, clear
 
 
-def crane_views(model: CoarseModel, crane, standoff=1.10, overlap=0.3, fov=(1.09, 0.85),
+def crane_views(model: CoarseModel, crane, standoff=1.10, overlap=0.15, fov=(1.09, 0.85),
                 head=(0.8, 0.6), head_clearance=0.5):
     lo, cell, surf, clear = height_maps(model)
     sx, sy = fov[0] * (1 - overlap), fov[1] * (1 - overlap)

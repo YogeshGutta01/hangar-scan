@@ -63,11 +63,14 @@ class GroundUnit:
         return T
 
     def base_for(self, cam_T):
-        """Where to park so the camera pose is reachable: 0.9 m behind the camera, facing it."""
+        """Where to park so the camera pose is reachable: behind the camera, facing it.
+        0.9 m back for low views; closer for high views, so the arm can still reach up."""
         fwd = cam_T[:3, 2].copy()
         fwd[2] = 0
         fwd = fwd / (np.linalg.norm(fwd) + 1e-9) if np.linalg.norm(fwd) > 1e-3 else np.array([1.0, 0, 0])
-        xy = cam_T[:2, 3] - 0.9 * fwd[:2]
+        dz = max(0.0, cam_T[2, 3] - self.shoulder_z_range[1])
+        back = min(0.9, np.sqrt(max((0.95 * self.reach) ** 2 - dz ** 2, 0.0)))
+        xy = cam_T[:2, 3] - back * fwd[:2]
         return xy, float(np.arctan2(fwd[1], fwd[0]))
 
     def reachable(self, cam_T, base_xy):
