@@ -73,15 +73,17 @@ def run(object_stl: Path, out: Path, run_dir: Path, seed: int = 0, verbose=True,
     for a in units + [crane]:
         a.agent.t = SEARCH_S
     how = "overview lidars"
+    patrol_collisions = 0
     if model is None:
         say("search: overview lidars see nothing -> floor patrol with both ground units")
         model, info = patrol(units, hmap, on_step=hooks.get("on_patrol"))
         how = f"floor patrol ({info['frames']} depth frames)"
+        patrol_collisions = info["collisions"]
         if model is None:
             write_ply(np.zeros((0, 3)), out)
             log.event("end", result="not_found", sim_time_s=info["t"])
             say(f"search: nothing found after a full floor patrol ({info['t'] / 60:.1f} min)")
-            return {"found": False, "sim_time_s": info["t"]}
+            return {"found": False, "sim_time_s": info["t"], "collisions": patrol_collisions}
         t_found = info["t"]
         for a in units + [crane]:
             a.agent.t = max(a.agent.t, t_found)
@@ -112,7 +114,7 @@ def run(object_stl: Path, out: Path, run_dir: Path, seed: int = 0, verbose=True,
     for name, (n, planned, sk) in stats.items():
         say(f"scan:   {name}: {n} captures of {planned} planned; skipped {sk}")
     t_end = max(a.agent.t for a in units + [crane])
-    ncol = sum(sk.get("collision", 0) for _, _, sk in stats.values())
+    ncol = sum(sk.get("collision", 0) for _, _, sk in stats.values()) + patrol_collisions
     say(f"time:   {t_end / 60:.1f} min simulated (ground {units[0].agent.t / 60:.1f} / "
         f"{units[1].agent.t / 60:.1f}, crane {crane.agent.t / 60:.1f}); collisions {ncol}")
 

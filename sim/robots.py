@@ -17,9 +17,16 @@ from sim.clock import Agent, Battery, move_time
 from sim.poses import look_at
 from sim.truth.collision import CollisionChecker
 
-# MiR600 front 3D camera: RealSense D435 at the front edge, 0.30 m up, tilted 25 deg down
-# (estimated mount; the MiR600 uses it to see low obstacles ahead).
-D435_BASE_T = look_at((0.70, 0.0, 0.30), (0.70 + np.cos(np.radians(25)), 0.0, 0.30 - np.sin(np.radians(25))))
+
+def _d435_mount(y, yaw_deg, pitch_deg=25.0, x=0.68, z=0.30):
+    yaw, pitch = np.radians(yaw_deg), np.radians(pitch_deg)
+    eye = np.array([x, y, z])
+    return look_at(eye, eye + (np.cos(pitch) * np.cos(yaw), np.cos(pitch) * np.sin(yaw), -np.sin(pitch)))
+
+
+# MiR600 3D cameras: two RealSense D435 at the front corners, 0.30 m up, tilted 25 deg down
+# and turned 20 deg outwards so their views overlap straight ahead (estimated mount; the MiR600 uses them to see low obstacles).
+D435_MOUNTS = (_d435_mount(0.40, 20.0), _d435_mount(-0.40, -20.0))
 
 
 class GroundUnit:
@@ -51,9 +58,10 @@ class GroundUnit:
         self.true_base = np.eye(4)
         self.cam_xyz = None
         self.captures = 0
-        self.depth = f"{name}_d435"
-        world.install_mobile(self.depth, "amr_depth_cam")
-        self.depth_sigma = world._sensors[self.depth].sigma
+        self.depths = [f"{name}_d435_left", f"{name}_d435_right"]
+        for dname in self.depths:
+            world.install_mobile(dname, "amr_depth_cam")
+        self.depth_sigma = world._sensors[self.depths[0]].sigma
 
     # -- geometry helpers --------------------------------------------------------------------
     def _base_T(self, xy, yaw, z=None):
@@ -114,11 +122,11 @@ class GroundUnit:
         return True
 
     def depth_capture(self):
-        """Front D435 frame while driving (no extra time). Returns (points in camera frame,
-        estimated camera pose from odometry)."""
-        true_T = self.true_base @ D435_BASE_T
-        est_T = self._base_T(self.base_xy, self.base_yaw, z=0.0) @ D435_BASE_T
-        return self.world.capture_mobile(self.depth, true_T), est_T
+        """One frame from each front D435 while driving (no extra time). Returns a list of
+        (points in camera frame, estimated camera pose from odometry)."""
+        est_base = self._base_T(self.base_xy, self.base_yaw, z=0.0)
+        return [(self.world.capture_mobile(d, self.true_base @ M), est_base @ M)
+                for d, M in zip(self.depths, D435_MOUNTS)]
 
     def execute_pose(self, cam_T, xy, yaw):
         """Simulator executes the move; returns False (and logs) if it collides."""
