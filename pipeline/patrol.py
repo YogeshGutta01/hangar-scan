@@ -24,6 +24,17 @@ def lanes(hmap, spacing=2.5, wall_margin=1.2, step=0.5):
     return ys, xs
 
 
+def _base_samples(xy, yaw, fx=1.35, fy=0.91, h=1.32):
+    """Probe points on the AMR body (footprint x height) at a pose."""
+    c, s = np.cos(yaw), np.sin(yaw)
+    pts = []
+    for u in np.linspace(-fx / 2, fx / 2, 4):
+        for v in np.linspace(-fy / 2, fy / 2, 3):
+            for z in (0.1, h / 2, h):
+                pts.append((xy[0] + c * u - s * v, xy[1] + s * u + c * v, z))
+    return np.array(pts)
+
+
 def patrol(units, hmap, max_range=1.5, k=4.0, min_height=0.05, eps=0.08, min_points=8,
            on_step=None, keep_frames=40, wall_band=0.3, fixture_band=0.2):
     """units: two GroundUnits. Returns (CoarseModel or None, info dict)."""
@@ -40,7 +51,6 @@ def patrol(units, hmap, max_range=1.5, k=4.0, min_height=0.05, eps=0.08, min_poi
         route.append(wp)
     # Planner-side safety: skip waypoints where the AMR body would come within 0.3 m of the
     # hangar structure (stairs, columns, door tracks), from the hangar map only.
-    from pipeline.execute import _base_samples
     for k, wp in enumerate(route):
         probes = np.vstack([_base_samples(xy, yaw) for xy, yaw in wp])
         probes[:, 2] = np.maximum(probes[:, 2], 0.35)          # wheels touch the floor by design

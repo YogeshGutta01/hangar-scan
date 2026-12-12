@@ -2,7 +2,7 @@
 
 robots:
   crane_head:
-    product: existing hangar overhead crane + fabricated sensor head (Zivid 2+ L110 + Leica T-Mac)
+    product: existing hangar overhead crane + fabricated sensor head (Leica RTC360 hung upside down)
     datasheet: "n/a: crane already in the hangar (see hangar spec); head is a fabricated part"
     bridge_speed_mps: 0.5         # estimated: typical indoor overhead crane, slow speed for scanning
     trolley_speed_mps: 0.3        # estimated
@@ -39,24 +39,12 @@ robots:
 
   lift_column:
     count: 2
-    product: "TODO: pick a commercial lifting column (e.g. Ewellix LIFTKIT) and confirm stroke"
-    datasheet: "TODO url"
-    stroke_m: 0.7                 # estimated
-    speed_mps: 0.04               # estimated
-    payload_kg: 100               # estimated (arm 41 kg + camera + mount)
-    estimated: true
-
-  arm:
-    count: 2
-    product: FANUC CRX-20iA/L
-    datasheet: https://www.fanucamerica.com/uploads/files/data-sheets/CRX-20iA-L-Datasheet.pdf
-    urdf: "assets/robots/crx20ial/  (ROS-Industrial / FANUC description; TODO download)"
-    reach_m: 1.418
-    payload_kg: 20
-    mass_kg: 41
-    repeatability_mm: 0.04
-    joint_range_deg: [360, 360, 540, 380, 360, 450]   # J1..J6 order inferred from datasheet table
-    tcp_speed_mps: 1.0
-    joint_speed_dps: [120, 120, 180, 180, 180, 180]   # estimated: not clearly published; conservative
-    estimated: true
-    note: "Joint speeds not clearly listed on the datasheet; conservative estimate."
+    product: Ewellix LIFTKIT-0S-601 (TLT telescopic column), 1400 mm stroke
+    datasheet: https://www.slsbearings.com/uploads/pdf/Ewellix_LIFTKIT-0S_Other-Robot.pdf
+    stroke_m: 1.4
+    retracted_height_m: 0.975     # stroke / 2 + 275 mm (datasheet)
+    speed_mps: 0.08               # max linear speed 80 mm/s
+    max_push_n: 1500              # carries the 5.35 kg RTC360 + 1.0 kg mount with a wide margin
+    max_dynamic_moment_nm: 210
+    power: from the MiR600 (24 V)
+    estimated: false

@@ -38,13 +38,30 @@ def _world_box(p, T):
     return w.min(0), w.max(0)
 
 
-def stitch(captures, hmap, out, structure_margin=0.05, voxel=0.003, tile=2.0):
+def _spill(arr):
+    if SPILL_DIR is None:
+        return arr
+    Path(SPILL_DIR).mkdir(parents=True, exist_ok=True)
+    f = Path(SPILL_DIR) / f"crop_{os.getpid()}_{next(_spill_n):06d}.npy"
+    np.save(f, arr)
+    return np.load(f, mmap_mode="r")
+
+
+def stitch(captures, hmap, out, structure_margin=0.05, voxel=0.003, tile=2.0, roi=None):
     """Place captures at their estimated poses and merge into one PLY at `out`.
     Works tile by tile (2 m cubes): each tile gathers the points of the captures that reach
     into it, removes hangar structure, thins to 3 mm voxels and drops statistical outliers,
     then is appended to the file. Memory stays at one tile, so an aircraft fits.
     Returns the number of points written."""
     caps = [(p, T) for p, T, *_ in captures if len(p)]
+    if roi is not None:          # keep the object region only (a laser scan also holds the whole hangar)
+        cropped = []
+        for p, T in caps:
+            w = transform(T, np.asarray(p, np.float64))
+            w = w[np.all((w >= roi[0]) & (w <= roi[1]), axis=1)]
+            if len(w):
+                cropped.append((_spill(w.astype(np.float32)), np.eye(4)))
+        caps = cropped
     out = Path(out)
     body = out.with_suffix(out.suffix + ".body")
     n = 0

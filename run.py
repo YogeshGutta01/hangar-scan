@@ -6,6 +6,7 @@ The pipeline (pipeline/) only ever reads assets/hangar.stl.
 The object STL is passed ONLY to sim/truth/ (the simulated sensors and collision checks)
 and eval/ (self-scoring).
 """
+import os
 import argparse
 import json
 import sys
@@ -29,6 +30,20 @@ def load_config():
     return sensors, robots, total
 
 
+def _roi_points(caps, roi, per_scan=400_000):
+    import numpy as np
+    rng = np.random.default_rng(0)
+    out = []
+    for p, T, _ in caps:
+        p = np.asarray(p)
+        if len(p) > 4 * per_scan:
+            p = p[rng.choice(len(p), 4 * per_scan, replace=False)]
+        w = p @ T[:3, :3].T + T[:3, 3]
+        w = w[np.all((w >= roi[0]) & (w <= roi[1]), axis=1)]
+        out.append(w[:per_scan])
+    return np.vstack(out) if out else np.zeros((0, 3))
+
+
 def run(object_stl: Path, out: Path, run_dir: Path, seed: int = 0, verbose=True, hooks=None):
     """hooks (optional, for viewers): dict with any of
     on_patrol(unit_index, xy, yaw, t, new_points), on_found(model), on_trackers(spots_xy),
@@ -36,14 +51,12 @@ def run(object_stl: Path, out: Path, run_dir: Path, seed: int = 0, verbose=True,
     on_phase(name, label), on_log(run_log) (see web/replay.py)."""
     import numpy as np
 
-    from pipeline.execute import scan_with_crane, scan_with_ground_unit, split_views
+    from pipeline.execute_tls import FloorGrid, scan_crane, scan_floor
     from pipeline.map import HangarMap
     from pipeline.patrol import patrol
-    from pipeline.plan_basic import shell_views
     from pipeline.plan_crane import crane_views
-    from pipeline.plan_surface import surface_views
-    from pipeline.register import refine, refine_scale
-    from pipeline.trackers import choose_spots
+    from pipeline.plan_tls import StationPlanner, order_route, split_floor
+    from pipeline.register_tls import register_to_hangar
     from pipeline.search import find_object, overview_lidar_poses
     import shutil
     from pipeline import stitch_basic
@@ -102,76 +115,83 @@ def run(object_stl: Path, out: Path, run_dir: Path, seed: int = 0, verbose=True,
     if hooks.get("on_found"):
         hooks["on_found"](model)
 
-    phase("plan", "Planning views from the coarse model")
-    # ground units: side and low views, split between the two units
-    big = np.linalg.norm(model.aabb_max[:2] - model.aabb_min[:2]) > 8.0
-    # small objects: shell rings around the box PLUS surface-driven views, which add the
-    # back sides the lidars never saw (e.g. the underside of a plate)
-    views_a, views_b = split_views(surface_views(model) if big else shell_views(model) + surface_views(model), model)
-    # crane: top-down views. Skipped when the arms can already look down on the top (low
-    # objects): lowering the head from 17 m takes minutes.
-    GROUND_MAX_CAM_Z = 2.6
-    if model.aabb_max[2] + 1.0 <= GROUND_MAX_CAM_Z:
-        stations, travel_z = np.zeros((0, 3)), None
-    else:
-        stations, travel_z = crane_views(model, crane)
+    phase("plan", "Planning laser-scanner stations from the coarse model")
+    roi = (model.aabb_min - 0.5, model.aabb_max + 0.5)
+    roi[0][2] = max(roi[0][2], 0.0)
+    use_crane = model.aabb_max[2] > units[0].scanner_z_range[1] - 0.3   # ground scanners can't see the top
+    planner = StationPlanner(model, hmap, units[0], crane if use_crane else None)
+    stations, pinfo = planner.plan()
+    floor = [s for s in stations if s[0] == "floor"]
+    crane_st = [s for s in stations if s[0] == "crane"]
+    fa, fb = split_floor(floor, [units[0].base_xy, units[1].base_xy])
+    fa = [fa[i] for i in order_route(units[0].base_xy, [p for _, p, *_ in fa])]
+    fb = [fb[i] for i in order_route(units[1].base_xy, [p for _, p, *_ in fb])]
+    crane_st = [crane_st[i] for i in order_route(crane.pos[:2], [p for _, p, *_ in crane_st])]
+    travel_z = crane_views(model, crane)[1] if crane_st else None
+    say(f"plan:   {len(floor)} floor + {len(crane_st)} crane scanner stations from {pinfo['candidates']} "
+        f"candidates; they see {100 * pinfo['seen']:.0f}% of {pinfo['targets']} surface targets "
+        f"({100 * pinfo['coverable']:.0f}% seeable from any candidate)")
 
-    # laser trackers: pick 3 spots that see the planned cameras; the AMRs set the stands
-    # down, then each tracker references itself to the hangar's wall nests
-    cam_xyz = [T[:3, 3] for T in views_a + views_b] + [tuple(p) for p in stations]
-    base_xy = [units[0].base_for(T)[0] for T in views_a + views_b]
-    spots, tcov = choose_spots(model, hmap, cam_xyz, base_xy)
-    world.install_trackers(spots)
-    if hooks.get("on_trackers"):
-        hooks["on_trackers"](spots)
-    phase("trackers", "Setting down and referencing laser trackers")
-    order = sorted(range(len(spots)), key=lambda k: np.linalg.norm(spots[k] - units[0].base_xy))
-    for k, j in enumerate(order):
-        u = units[0] if k < 2 else units[1]
-        u.drive_to(spots[j], 0.0)
-        u.agent.spend(60.0, "set_down_tracker", spot=np.round(spots[j], 2).tolist())
-    t_ready = max(a.agent.t for a in units + [crane]) + 120.0     # referencing to wall nests
-    for a in units + [crane]:
-        a.agent.t = t_ready
-    say(f"trackers: {len(spots)} set down at {np.round(spots, 1).tolist()}; they see "
-        f"{100 * tcov:.0f}% of the planned camera positions; ready at {t_ready / 60:.1f} min")
-
-    phase("scan", "Scanning: two ground units + crane head")
+    phase("scan", "Scanning: two ground units + crane head (Leica RTC360)")
+    grid = FloorGrid(hmap, planner.obstacles, units[0], known=planner.column_known)
     caps, stats = [], {}
-    for u, v in zip(units, (views_a, views_b)):
-        hook = hooks.get("on_ground")
-        c, sk = scan_with_ground_unit(u, v, model, hmap,
-                                      on_capture=(lambda *a, _n=u.name: hook(_n, *a)) if hook else None)
+    hook = hooks.get("on_ground")
+    for u, st in zip(units, (fa, fb)):
+        c, sk = scan_floor(u, st, grid, roi, on_capture=(lambda *a, _n=u.name: hook(_n, *a)) if hook else None,
+                           on_move=hooks.get("on_move"))
         caps += c
-        stats[u.name] = (len(c), len(v), sk)
-    # crane, in parallel with the ground units
-    c, sk = scan_with_crane(crane, stations, travel_z, model, hmap, on_capture=hooks.get("on_crane"))
+        stats[u.name] = (len(c), len(st), sk)
+
+    # Phase 2: the coarse model never saw under the aircraft. Register the ground scans so
+    # far to the hangar, add their points to the planner, and send the units to the
+    # stations that are now known to be clear, for the surface nobody has scanned yet.
+    ground_caps, rs1 = register_to_hangar(caps, hmap, roi)
+    seen = _roi_points(ground_caps, roi)
+    left = planner.update(seen)
+    st2, pinfo2 = planner.plan(only="floor")
+    if st2:
+        fa2, fb2 = split_floor(st2, [units[0].base_xy, units[1].base_xy])
+        grid2 = FloorGrid(hmap, planner.obstacles, units[0], known=planner.column_known)
+        say(f"plan 2: {len(st2)} more floor stations for the {left} targets still unscanned")
+        for u, st in zip(units, (fa2, fb2)):
+            st = [st[i] for i in order_route(u.base_xy, [p for _, p, *_ in st])]
+            c, sk = scan_floor(u, st, grid2, roi, on_capture=(lambda *a, _n=u.name: hook(_n, *a)) if hook else None,
+                               on_move=hooks.get("on_move"))
+            caps += c
+            n0, p0, sk0 = stats[u.name]
+            stats[u.name] = (n0 + len(c), p0 + len(st), {k: sk0[k] + sk[k] for k in sk0})
+    c, sk = scan_crane(crane, crane_st, travel_z, roi, on_capture=hooks.get("on_crane"))
     caps += c
-    stats["crane"] = (len(c), len(stations), sk)
+    stats["crane"] = (len(c), len(crane_st), sk)
     for name, (n, planned, sk) in stats.items():
-        say(f"scan:   {name}: {n} captures of {planned} planned; skipped {sk}")
+        say(f"scan:   {name}: {n} scans of {planned} planned; skipped {sk}")
     t_end = max(a.agent.t for a in units + [crane])
     ncol = sum(sk.get("collision", 0) for _, _, sk in stats.values()) + patrol_collisions
     say(f"time:   {t_end / 60:.1f} min simulated (ground {units[0].agent.t / 60:.1f} / "
         f"{units[1].agent.t / 60:.1f}, crane {crane.agent.t / 60:.1f}); collisions {ncol}")
 
-    srcs = {}
-    for _, _, src in caps:
-        k = "tracker" if src.startswith("tracker") else src
-        srcs[k] = srcs.get(k, 0) + 1
-    phase("register", "Registering captures (ICP)")
-    caps, rstats = refine(caps)
-    if len(caps) <= 600:                     # per-capture scale fit (too slow for an aircraft yet)
-        caps = refine_scale(caps)
-    say(f"poses:  {srcs}; ICP on the rest: {rstats['icp_ok']} aligned, {rstats['icp_rejected']} kept at odometry")
+    phase("register", "Registering scans to the hangar and to each other (ICP)")
+    if os.environ.get("HANGAR_DUMP_CAPS"):
+        import pickle
+        with open(os.environ["HANGAR_DUMP_CAPS"], "wb") as f:
+            pickle.dump(([(np.asarray(p), T, s) for p, T, s in caps], roi, world.truth_poses), f)
+    n1 = len(ground_caps)                          # phase-1 ground scans are already aligned
+    rest, rstats = register_to_hangar(caps[n1:], hmap, roi)
+    caps = ground_caps + rest
+    rstats["aligned"] += rs1["aligned"]
+    rstats["rejected"] += rs1["rejected"]
+    # (refine_on_object, scan-to-scan ICP on the object, was tested and made poses worse than
+    # the hangar alignment alone in simulation (0.24 -> 0.5 mm mean error), so it is off.)
+    say(f"poses:  {rstats['aligned']} scans aligned to the hangar (median fit {rstats['rms_mm']:.1f} mm), "
+        f"{rstats['rejected']} kept at odometry")
     phase("merge", "Merging and writing the PLY")
-    npts = stitch(caps, hmap, out)
+    npts = stitch(caps, hmap, out, roi=roi)
     shutil.rmtree(stitch_basic.SPILL_DIR, ignore_errors=True)
     say(f"output: {npts:,} points -> {out}  ({time.perf_counter() - t0:.1f} s compute)")
     log.event("end", result="ok", points=npts, sim_time_s=t_end, captures=len(caps))
     return {"found": True, "captures": len(caps), "sim_time_s": t_end, "points": npts,
-            "crane_captures": stats["crane"][0], "collisions": ncol, "found_by": how,
-            "tracker_posed": srcs.get("tracker", 0), "tracker_view_coverage": round(tcov, 3)}
+            "crane_scans": stats["crane"][0], "collisions": ncol, "found_by": how,
+            "hangar_aligned": rstats["aligned"], "planned_target_coverage": round(pinfo["seen"], 3)}
 
 
 def main():

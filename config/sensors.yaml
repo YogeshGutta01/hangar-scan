@@ -19,59 +19,37 @@ sensors:
     power_w: 6.5
     estimated: false
 
-  - id: crane_head_cam
-    count: 1
-    product: Zivid 2+ L110
-    datasheet: https://www.zivid.com/zivid-2-plus-l110
-    type: structured_light
-    resolution_px: [2448, 2048]
-    fov_mm_at_focus: [1090, 850]  # at 1100 mm
-    focus_distance_m: 1.10
-    range_m: [0.70, 1.70]
-    best_standoff_m: 1.10
-    spatial_resolution_mm: 0.44   # at 1100 mm
-    capture_time_s: 0.5           # "as little as 100 ms"; 0.5 s assumed for HDR-quality capture
+  - id: laser_scanner
+    count: 3                      # one on each MiR600 lift column, one on the crane head (hung upside down)
+    product: Leica RTC360 3D laser scanner
+    datasheet: https://infrabooking.aalto.fi/kokvar/tilakuvat/aaltoinfra/210907101508_leicartc360ds.pdf
+    datasheet_secondary: https://shop.leica-geosystems.com/sites/default/files/2024-11/Table_pdf_RTC360_0.pdf
+    type: terrestrial_laser_scanner
+    fov_deg: [360, 300]           # blind cone of 60 deg under the instrument
+    range_m: [0.5, 130]
+    resolution_mm_at_10m: 6       # setting "6 mm @ 10 m" (3 / 6 / 12 mm available)
+    measurement_rate_hz: 2000000
+    capture_time_s: 60            # default setting (6 mm @ 10 m), imaging off
+    # scan time per resolution setting (mm @ 10 m), imaging OFF. Datasheet: "< 2 min for full dome scan
+    # + spherical HDR image at 6 mm @ 10 m", of which "1 min for full spherical HDR image" -> 6 mm < 60 s.
+    # 3 mm: 4x the points at 2 M pts/s: 360 x 300 deg at 0.3 mrad = 366 M pts -> 183 s.
+    resolution_settings_s: {3: 183, 6: 60}
     noise:
-      model: depth_quadratic      # sigma = sigma_at_focus * (d / focus)^2
-      sigma_at_focus_mm: 0.26
-      trueness_error_pct: 0.35    # systematic scale error per capture, drawn uniformly in +/- this
-    max_incidence_deg: 70
-    estimated: true
-    note: "Point precision 0.26 mm for the Zivid 2+ class per the GMR sample BOM (eval/reference/gmr_sample_bom.pdf); used for both cameras. Trueness 0.35% is the M130 figure, applied here too."
-
-  - id: ground_arm_cam
-    count: 2
-    product: Zivid 2+ M130
-    datasheet: https://www.zivid.com/zivid-2-plus-m130
-    type: structured_light
-    resolution_px: [2448, 2048]
-    fov_mm_at_focus: [790, 650]   # at 1300 mm
-    focus_distance_m: 1.30
-    range_m: [0.80, 2.00]
-    best_standoff_m: 1.00         # closer than focus to keep trueness error small (see note)
-    spatial_resolution_mm: 0.32   # at 1300 mm
-    capture_time_s: 0.5
-    noise:
-      model: depth_quadratic
-      sigma_at_focus_mm: 0.26
-      trueness_error_pct: 0.35
-    max_incidence_deg: 70
-    estimated: true
-    note: "0.35% trueness = 3.5 mm at 1 m, already above the 3 mm scoring threshold in the worst case. Keep standoff short and let ICP absorb scale. Sources: zivid.com and stemmer-imaging.com product pages."
-
-  - id: laser_tracker
-    count: 3
-    product: Leica Absolute Tracker AT960 + Leica T-Mac (6-DoF target on each scan head)
-    datasheet: https://hexagon.com/products/leica-absolute-tracker-at960
-    datasheet_secondary: https://www.igp.fraunhofer.de/content/dam/agp/en/documents/equipment/Measuring_large_dimensions/T-Probe_T-Mac.pdf
-    type: laser_tracker_6dof
-    range_m: [2, 30]              # 6-DoF (T-Mac) range is 30 m; reflector-only range 80 m
-    vertical_fov_deg: [-45, 45]   # T-Mac working angle per Fraunhofer sheet
-    position_mpe_um: {fixed: 15, per_m: 6}   # MPE = 15 um + 6 um/m (ASME B89.4.19)
-    angle_error_deg_1sigma: 0.01  # orientation accuracy not published
-    rate_hz: 1000
-    estimated: true
-    note: "Orientation accuracy is not published; 0.01 deg assumed. 30 m 6-DoF range means trackers must be placed so every scan head stays within 30 m of at least one tracker."
+      range_noise_mm_at_10m: 0.4  # single shot
+      range_noise_mm_at_20m: 0.5
+      realistic_factor: 2.0       # x2 on range noise (datasheet is for a white target), / sqrt(cos incidence)
+      range_accuracy_mm: 1.0      # range accuracy 1.0 mm + 10 ppm (systematic per scan)
+      range_accuracy_ppm: 10
+      angular_accuracy_arcsec: 18
+    point_accuracy_3d_mm: {at_10m: 1.9, at_20m: 2.9, at_40m: 5.3}
+    max_incidence_deg: 85
+    imu_tilt_accuracy_arcmin: 3   # built-in IMU; the VIS tracks moves between setups
+    mass_kg: 5.35
+    size_mm: [120, 240, 230]
+    battery: {type: 2x Leica GEB361 Li-ion, runtime_h: 4.0, charge_time_h: 2.0}
+    sim_dome_step_deg: 0.3        # simulation only: whole dome at 0.3 deg (walls, floor for registration)
+    estimated: false
+    note: "Battery charge time is not on the datasheet (2 h assumed). Upside-down mounting on the crane head is assumed supported (dual-axis compensation off); the blind cone then points up, away from the object."
 
   # The MiR600 AMR ships with these built-in sensors. Counted as perception sensors to be safe.
   - id: amr_safety_lidar

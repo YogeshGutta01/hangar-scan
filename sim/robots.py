@@ -1,15 +1,19 @@
-"""Ground unit: MiR600 AMR + lift column + FANUC CRX-20iA/L arm + Zivid 2+ M130.
+"""Ground unit: MiR600 AMR + Ewellix LIFTKIT lift column + Leica RTC360 laser scanner.
 
-Step 4 model (simplified, honest about it):
   * The AMR drives to a station; its TRUE pose differs from the commanded one by the
     per-station odometry noise in config/robots.yaml (from the GMR sample).
-  * The arm places the camera anywhere within its 1.418 m reach of the shoulder; the lift
-    column sets the shoulder height. Joint-level kinematics come in Step 6; here the
-    camera body and the AMR+arm envelope are collision-checked at every pose.
-  * The pipeline gets back (points in camera frame, ESTIMATED camera pose). The estimate is
-    the commanded pose, i.e. odometry only; it never sees the true pose.
+  * The lift column sets the scanner height (stroke 1.4 m at 80 mm/s), then the scanner
+    runs one scan (RTC360, 6 mm @ 10 m, 2 min).
+  * The pipeline gets back (points in scanner frame, ESTIMATED scanner pose). The estimate
+    is odometry + lift encoder; it never sees the true pose. Registration to the hangar
+    map then fixes it (pipeline/register_tls.py).
+  * The MiR600's own D435 depth cameras are used while driving (floor patrol for small parts).
 """
 import numpy as np
+
+# Crop the pipeline asks the scanner sim for, per resolution setting (mm @ 10 m): past this
+# range the points are more than ~7 mm apart (no 3 mm coverage) and noisier, so not kept.
+KEEP_RANGE = {3: 24.0, 6: 12.0}
 import trimesh
 from scipy.spatial.transform import Rotation as R
 
@@ -28,21 +32,27 @@ def _d435_mount(y, yaw_deg, pitch_deg=25.0, x=0.68, z=0.30):
 # and turned 20 deg outwards so their views overlap straight ahead (estimated mount; the MiR600 uses them to see low obstacles).
 D435_MOUNTS = (_d435_mount(0.40, 20.0), _d435_mount(-0.40, -20.0))
 
+SCANNER_HALF_H = 0.12          # RTC360 is 230 mm tall: optical centre ~0.12 m above its base
+
 
 class GroundUnit:
-    def __init__(self, name, world, robots_cfg, cam_cfg_id="ground_arm_cam", log=None, seed=0):
-        self.name, self.world, self.cam = name, world, f"{name}_cam"
-        world.install_mobile(self.cam, cam_cfg_id)
-        self.capture_time = world.sensor_cfgs[cam_cfg_id]["capture_time_s"]
-        amr, arm, lift = robots_cfg["amr"], robots_cfg["arm"], robots_cfg["lift_column"]
-        self.reach = arm["reach_m"]
+    def __init__(self, name, world, robots_cfg, scanner_cfg_id="laser_scanner", log=None, seed=0):
+        self.name, self.world, self.scanner = name, world, f"{name}_scanner"
+        world.install_mobile(self.scanner, scanner_cfg_id)
+        sc = world.sensor_cfgs[scanner_cfg_id]
+        self.scan_time = sc["capture_time_s"]
+        # resolution setting (mm @ 10 m) -> scan time (s), imaging off
+        self.scan_times = {int(k): float(v) for k, v in sc.get("resolution_settings_s", {6: self.scan_time}).items()}
+        amr, lift = robots_cfg["amr"], robots_cfg["lift_column"]
         self.deck_z = amr["height_m"]
-        self.shoulder_z_range = (self.deck_z + 0.25, self.deck_z + 0.25 + lift["stroke_m"])
+        self.col_retracted = lift["retracted_height_m"]
+        self.stroke = lift["stroke_m"]
+        z0 = self.deck_z + self.col_retracted + SCANNER_HALF_H
+        self.scanner_z_range = (z0, z0 + self.stroke)       # optical centre height above the floor
         self.speed = amr["scan_speed_mps"]
         self.accel = amr["accel_mps2"]
         self.turn_rate = np.radians(amr.get("turn_rate_dps", 30.0))
         self.lift_speed = lift["speed_mps"]
-        self.tcp_speed = arm["tcp_speed_mps"]
         n = amr["odometry_noise_per_station"]
         self.noise = (n["xy_mm"] / 1000, n["z_mm"] / 1000, n["yaw_deg"], n["roll_pitch_deg"])
         self.rng = np.random.default_rng(seed)
@@ -51,49 +61,49 @@ class GroundUnit:
         hangar, obj = world.collision_meshes
         self.cc = CollisionChecker(hangar, obj)
         fx, fy = amr["footprint_m"]
-        self.base_mesh = trimesh.creation.box((fx, fy, self.deck_z + 1.0))  # AMR + lift + folded arm
-        self.cam_mesh = trimesh.creation.box((0.17, 0.12, 0.06))              # Zivid 2+ body
+        self.fx, self.fy = fx, fy
+        self.base_mesh = trimesh.creation.box((fx, fy, self.deck_z))
         self.base_xy = np.array([0.0, 0.0])
         self.base_yaw = 0.0
         self.true_base = np.eye(4)
-        self.cam_xyz = None
-        self.captures = 0
-        from sim.world import hand_eye
-        self.he_true, self.he_cal = hand_eye(self.rng)
-        self.pose_sources = {"tracker": 0, "odometry": 0}
+        self.lift_ext = 0.0
+        self.scans = 0
         self.depths = [f"{name}_d435_left", f"{name}_d435_right"]
         for dname in self.depths:
             world.install_mobile(dname, "amr_depth_cam")
         self.depth_sigma = world._sensors[self.depths[0]].sigma
 
+    @property
+    def body_top(self):
+        """Top of the unit (scanner head) at the current lift extension."""
+        return self.scanner_z_range[0] + self.lift_ext + SCANNER_HALF_H
+
     # -- geometry helpers --------------------------------------------------------------------
     def _base_T(self, xy, yaw, z=None):
         T = np.eye(4)
         T[:3, :3] = R.from_euler("z", yaw).as_matrix()
-        T[:3, 3] = (xy[0], xy[1], (self.deck_z + 1.0) / 2 + 0.01 if z is None else z)  # 1 cm above floor
+        T[:3, 3] = (xy[0], xy[1], self.deck_z / 2 + 0.01 if z is None else z)  # 1 cm above floor
         return T
 
-    def base_for(self, cam_T):
-        """Where to park so the camera pose is reachable: behind the camera, facing it.
-        0.9 m back for low views; closer for high views, so the arm can still reach up."""
-        fwd = cam_T[:3, 2].copy()
-        fwd[2] = 0
-        fwd = fwd / (np.linalg.norm(fwd) + 1e-9) if np.linalg.norm(fwd) > 1e-3 else np.array([1.0, 0, 0])
-        dz = max(0.0, cam_T[2, 3] - self.shoulder_z_range[1])
-        back = min(0.9, np.sqrt(max((0.95 * self.reach) ** 2 - dz ** 2, 0.0)))
-        xy = cam_T[:2, 3] - back * fwd[:2]
-        return xy, float(np.arctan2(fwd[1], fwd[0]))
+    def scanner_T(self, base_T, ext):
+        """Scanner optical centre on top of the column (column at the AMR centre)."""
+        T = base_T.copy()
+        T[:3, 3] = base_T[:3, 3] + base_T[:3, :3] @ np.array([0.0, 0.0, self.scanner_z_range[0] + ext])
+        return T
 
-    def reachable(self, cam_T, base_xy):
-        shoulder_z = np.clip(cam_T[2, 3], *self.shoulder_z_range)
-        shoulder = np.array([base_xy[0], base_xy[1], shoulder_z])
-        return np.linalg.norm(cam_T[:3, 3] - shoulder) <= self.reach
+    def _column_parts(self, xy, yaw, ext):
+        """Column and scanner boxes in world frame (for the simulator's collision check)."""
+        h = self.col_retracted + ext
+        col = trimesh.creation.box((0.30, 0.30, h))
+        Tc = self._base_T(xy, yaw, z=self.deck_z + h / 2)
+        head = trimesh.creation.box((0.24, 0.13, 0.25))
+        Th = self._base_T(xy, yaw, z=self.scanner_z_range[0] + ext)
+        return [(col, Tc), (head, Th)]
 
-    def collisions(self, cam_T, base_xy, yaw):
-        """SIMULATOR-side truth check of an executed pose (detect + log, rule 17).
-        The planner must never use this to choose views."""
-        hits = self.cc.check(self.name + "_base", self.base_mesh, self._base_T(base_xy, yaw))
-        hits += self.cc.check(self.name + "_cam", self.cam_mesh, cam_T)
+    def body_hits(self, xy, yaw, ext):
+        hits = self.cc.check(self.name + "_base", self.base_mesh, self._base_T(xy, yaw))
+        for k, (m, T) in enumerate(self._column_parts(xy, yaw, ext)):
+            hits += self.cc.check(self.name + ("_column", "_scanner")[k], m, T)
         return hits
 
     # -- actions -----------------------------------------------------------------------------
@@ -115,13 +125,31 @@ class GroundUnit:
     def patrol_move(self, xy, yaw):
         """Drive one patrol step. The simulator checks the AMR body at the new pose and
         stops (logs, returns False) on contact."""
-        hits = self.cc.check(self.name + "_base", self.base_mesh, self._base_T(xy, yaw))
+        hits = self.body_hits(xy, yaw, 0.0)            # AMR + retracted column + scanner
         if hits:
             for h in hits:
                 if self.log is not None:
                     self.log.event("collision", agent=self.name, t=round(self.agent.t, 3), **h)
             return False
         self.drive_to(xy, yaw)
+        return True
+
+    def drive_segment(self, xy, yaw, step=0.25):
+        """Turn to yaw, then drive straight to xy. The simulator checks the AMR body every
+        `step` m along the way and stops there on contact (logged, returns False)."""
+        a, b = self.base_xy.copy(), np.asarray(xy, float)
+        n = max(1, int(np.ceil(np.linalg.norm(b - a) / step)))
+        for t in np.linspace(0, 1, n + 1)[1:]:
+            p = a + t * (b - a)
+            hits = self.body_hits(p, yaw, 0.0)
+            if hits:
+                for h in hits:
+                    if self.log is not None:
+                        self.log.event("collision", agent=self.name, t=round(self.agent.t, 3), **h)
+                if t > 1.0 / n:
+                    self.drive_to(a + (t - 1.0 / n) * (b - a), yaw)
+                return False
+        self.drive_to(b, yaw)
         return True
 
     def depth_capture(self):
@@ -131,30 +159,30 @@ class GroundUnit:
         return [(self.world.capture_mobile(d, self.true_base @ M), est_base @ M)
                 for d, M in zip(self.depths, D435_MOUNTS)]
 
-    def execute_pose(self, cam_T, xy, yaw):
-        """Simulator executes the move; returns False (and logs) if it collides."""
-        hits = self.collisions(cam_T, xy, yaw)
+    def set_lift(self, ext):
+        ext = float(np.clip(ext, 0.0, self.stroke))
+        d = abs(ext - self.lift_ext)
+        if d > 1e-4:
+            self.agent.spend(d / self.lift_speed, "lift", to=round(ext, 3))
+        self.lift_ext = ext
+
+    def scan(self, ext, roi=None, res=6):
+        """Raise the column, check the unit at its true pose (simulator: detect + log, rule 17),
+        then scan. Returns (points in scanner frame, estimated scanner pose) or None on a
+        collision (the scan is skipped)."""
+        self.set_lift(ext)
+        hits = self.body_hits(self.true_base[:2, 3], self.base_yaw, self.lift_ext)
         for h in hits:
             if self.log is not None:
                 self.log.event("collision", agent=self.name, t=round(self.agent.t, 3), **h)
-        return not hits
-
-    def capture(self, cam_T_cmd):
-        """Move the arm to the commanded camera pose (relative to the base) and capture.
-        Returns (points in camera frame, estimated world pose of the camera, pose source):
-        the laser tracker's T-Mac measurement when a tracker sees it, else odometry."""
-        d = 0.0 if self.cam_xyz is None else float(np.linalg.norm(cam_T_cmd[:3, 3] - self.cam_xyz))
-        self.agent.spend(d / self.tcp_speed + 1.0, "arm_move")
-        self.cam_xyz = cam_T_cmd[:3, 3].copy()
-        est_base = self._base_T(self.base_xy, self.base_yaw, z=0.0)
-        base_T_cam = np.linalg.inv(est_base) @ cam_T_cmd          # what the arm executes
-        true_cam = self.true_base @ base_T_cam                     # where the camera really is
-        pts = self.world.capture_mobile(self.cam, true_cam)
-        self.agent.spend(self.capture_time, "capture", n=len(pts))
-        self.captures += 1
-        est, ti = self.world.tracked_pose(true_cam, self.he_true, self.he_cal)
-        if est is None:                      # no tracker sees the T-Mac: odometry + arm
-            self.pose_sources["odometry"] += 1
-            return pts, cam_T_cmd, "odometry"
-        self.pose_sources["tracker"] += 1
-        return pts, est, f"tracker_{ti}"
+        if hits:
+            self.set_lift(0.0)
+            return None
+        true_T = self.scanner_T(self.true_base, self.lift_ext)
+        est_T = self.scanner_T(self._base_T(self.base_xy, self.base_yaw, z=0.0), self.lift_ext)
+        pts = self.world.capture_mobile(self.scanner, true_T, roi=roi, keep_range=KEEP_RANGE[res], resolution_mm=res)
+        self.world.truth_poses.append(true_T)   # simulator-side, for eval only
+        self.agent.spend(self.scan_times[res], "scan", n=len(pts), res_mm=res)
+        self.scans += 1
+        self.set_lift(0.0)                 # lower before driving (tip-over margin)
+        return pts, est_T

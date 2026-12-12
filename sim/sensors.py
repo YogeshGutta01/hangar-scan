@@ -119,8 +119,139 @@ class StereoDepth:
         return d_s * t[:, None]
 
 
+class TerrestrialScanner:
+    """Terrestrial laser scanner (Leica RTC360 class), sensor frame: z up, x forward.
+
+    Field of view 360 deg x 300 deg: the blind cone is the 60 deg (full angle) cone under the
+    instrument. Resolution setting "6 mm @ 10 m" = 0.6 mrad between points.
+
+    Rays simulated per scan (to keep a run on a laptop):
+      * the whole dome at a coarse step (`dome_step_deg`), as the scanner would see walls,
+        floor and catwalks (the pipeline registers on these), and
+      * inside the region of interest the pipeline asks for (a world box around the object),
+        every ray at the real 0.6 mrad step (found by a coarse pass, then refined).
+    Noise: range noise per point from the datasheet (0.4 mm @ 10 m, 0.5 mm @ 20 m: linear),
+    a per-scan range offset (range accuracy 1.0 mm + 10 ppm) and per-point angular noise
+    (angular accuracy 18"). Returns past `max_incidence_deg` are dropped.
+    """
+
+    def __init__(self, cfg: dict, rng=None):
+        self.cfg = cfg
+        self.rng = rng or np.random.default_rng()
+        self.rmin, self.rmax = cfg["range_m"]
+        self.step = np.arctan(cfg["resolution_mm_at_10m"] / 1000.0 / 10.0)
+        self.dome_step = np.radians(cfg.get("sim_dome_step_deg", 0.3))
+        self.max_rays = int(cfg.get("sim_max_rays", 12_000_000))
+        self.el_min = -np.radians(cfg["fov_deg"][1] / 2.0 - 90.0)     # 300 deg vertical: -60 deg
+        n = cfg["noise"]
+        self.rn10, self.rn20 = n["range_noise_mm_at_10m"] / 1000.0, n["range_noise_mm_at_20m"] / 1000.0
+        self.ang = np.radians(n["angular_accuracy_arcsec"] / 3600.0)
+        self.acc0, self.acc_ppm = n["range_accuracy_mm"] / 1000.0, n["range_accuracy_ppm"] * 1e-6
+        # Realistic, not best case: datasheet noise is for a white (89 %) target at normal
+        # incidence. Matte grey aircraft paint at oblique angles: x noise_factor, / sqrt(cos).
+        self.noise_factor = n.get("realistic_factor", 2.0)
+
+    @property
+    def capture_time_s(self):
+        return self.cfg["capture_time_s"]
+
+    def range_sigma(self, d):
+        slope = (self.rn20 - self.rn10) / 10.0
+        return np.maximum(self.rn10 + slope * (np.asarray(d) - 10.0), 0.2e-3)
+
+    @staticmethod
+    def _dirs(az, el):
+        ce = np.cos(el)
+        return np.stack([ce * np.cos(az), ce * np.sin(az), np.sin(el)], axis=-1).reshape(-1, 3)
+
+    def _grid(self, az0, az1, el0, el1, step):
+        az = np.arange(az0, az1, step)
+        el = np.arange(max(el0, self.el_min), min(el1, np.pi / 2), step)
+        if len(az) == 0 or len(el) == 0:
+            return np.zeros((0, 3))
+        A, E = np.meshgrid(az, el)
+        return self._dirs(A, E)
+
+    def _roi_window(self, world_T_sensor, roi):
+        lo, hi = np.asarray(roi[0], float), np.asarray(roi[1], float)
+        corners = np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
+        inv = np.linalg.inv(world_T_sensor)
+        c = corners @ inv[:3, :3].T + inv[:3, 3]
+        if np.all((world_T_sensor[:3, 3] >= lo) & (world_T_sensor[:3, 3] <= hi)):
+            return -np.pi, np.pi, self.el_min, np.pi / 2
+        el = np.arctan2(c[:, 2], np.linalg.norm(c[:, :2], axis=1))
+        a = np.sort(np.arctan2(c[:, 1], c[:, 0]))         # smallest arc holding all corner bearings
+        gaps = np.diff(np.concatenate([a, a[:1] + 2 * np.pi]))
+        k = int(np.argmax(gaps))
+        az0 = a[(k + 1) % len(a)]
+        return az0, az0 + 2 * np.pi - gaps[k], max(el.min(), self.el_min), min(el.max(), np.pi / 2)
+
+    def _cast(self, scene, R, o, ds, offset):
+        """Cast sensor-frame directions; returns (noisy points in sensor frame, true world hits)."""
+        dw = ds @ R.T
+        t, normals, _ = scene.raycast(np.repeat(o[None], len(dw), 0), dw)
+        keep = np.isfinite(t) & (t >= self.rmin) & (t <= self.rmax)
+        keep &= _incidence_ok(dw, normals, self.cfg.get("max_incidence_deg", 85))
+        t, ds, dw, normals = t[keep], ds[keep], dw[keep], normals[keep]
+        hit = o + dw * t[:, None]
+        cos = np.clip(np.abs(np.einsum("ij,ij->i", dw, normals)), 0.2, 1.0)
+        sig = self.range_sigma(t) * self.noise_factor / np.sqrt(cos)      # matte target, grazing angle
+        t = t * (1 + self.rng.normal(0.0, 0.5 * self.acc_ppm)) + offset + self.rng.normal(0.0, 1.0, len(t)) * sig
+        ds = ds + self.rng.normal(0.0, self.ang, ds.shape)
+        ds /= np.linalg.norm(ds, axis=1, keepdims=True)
+        return ds * t[:, None], hit
+
+    def capture(self, scene: TruthScene, world_T_sensor: np.ndarray, roi=None, keep_range=None, resolution_mm=None) -> np.ndarray:
+        """Whole dome at `dome_step` (walls, floor: used for registration) plus, inside the
+        region of interest, every point at the real angular step. To keep this tractable the
+        region is found with a pass at 8x the step, and only coarse cells whose returns land
+        in the region (and within `keep_range`, a crop the pipeline asks for) are refined.
+        The returned fine points are exactly what the scanner measures there."""
+        R, o = world_T_sensor[:3, :3], world_T_sensor[:3, 3]
+        step = np.arctan((resolution_mm or self.cfg["resolution_mm_at_10m"]) / 1000.0 / 10.0)
+        offset = self.rng.normal(0.0, 0.5 * self.acc0)                 # per-scan range offset
+        out = [self._cast(scene, R, o, self._grid(-np.pi, np.pi, self.el_min, np.pi / 2, self.dome_step), offset)[0]]
+        if roi is None:
+            return out[0]
+        lo, hi = np.asarray(roi[0], float), np.asarray(roi[1], float)
+        kr = keep_range or self.rmax
+        az0, az1, el0, el1 = self._roi_window(world_T_sensor, roi)
+        f = 8
+        cs = step * f
+        az = np.arange(az0, az1, cs)
+        el = np.arange(el0, el1, cs)
+        if len(az) == 0 or len(el) == 0:
+            return out[0]
+        A, E = np.meshgrid(az, el)
+        dc = self._dirs(A, E)
+        dw = dc @ R.T
+        t, _, _ = scene.raycast(np.repeat(o[None], len(dw), 0), dw)
+        hit = o + dw * np.where(np.isfinite(t), t, 0)[:, None]
+        pad = cs * np.where(np.isfinite(t), t, 0) + 0.05
+        m = np.isfinite(t) & (t <= kr + 1.0) & np.all((hit >= lo - pad[:, None]) & (hit <= hi + pad[:, None]), axis=1)
+        m = m.reshape(A.shape)
+        mm = m.copy()                                   # dilate one cell: edges of the object
+        mm[1:] |= m[:-1]; mm[:-1] |= m[1:]; mm[:, 1:] |= m[:, :-1]; mm[:, :-1] |= m[:, 1:]
+        ii, jj = np.nonzero(mm)
+        sub = (np.arange(f) + 0.5) * step - cs / 2
+        SA, SE = np.meshgrid(sub, sub)
+        SA, SE = SA.ravel(), SE.ravel()
+        cells_per_chunk = max(1, 3_000_000 // (f * f))
+        for k in range(0, len(ii), cells_per_chunk):
+            ci, cj = ii[k:k + cells_per_chunk], jj[k:k + cells_per_chunk]
+            fa = (A[ci, cj][:, None] + SA[None]).ravel()
+            fe = (E[ci, cj][:, None] + SE[None]).ravel()
+            ok = (fe >= self.el_min) & (fe <= np.pi / 2)
+            p, h = self._cast(scene, R, o, self._dirs(fa[ok], fe[ok]), offset)
+            keep = np.all((h >= lo) & (h <= hi), axis=1) & (np.linalg.norm(h - o, axis=1) <= kr)
+            out.append(p[keep].astype(np.float32))
+        return np.vstack(out)
+
+
 def make_sensor(cfg: dict, rng=None):
     kind = cfg["type"]
+    if kind == "terrestrial_laser_scanner":
+        return TerrestrialScanner(cfg, rng=rng)
     if kind == "structured_light":
         return AreaCamera(cfg, rng=rng)
     if kind == "stereo_depth":

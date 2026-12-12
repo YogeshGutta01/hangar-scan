@@ -16,7 +16,7 @@ class HangarMap:
         self._scene.add_triangles(m)
         # second scene without the floor triangles: distance to walls, stairs, columns only
         tri = self.mesh.triangles
-        floor = (np.abs(tri[:, :, 2]).max(axis=1) < 1e-3)
+        floor = tri[:, :, 2].max(axis=1) <= 1e-3  # whole floor slab (top, bottom and sides)
         m2 = o3d.t.geometry.TriangleMesh()
         m2.vertex.positions = o3d.core.Tensor(np.asarray(self.mesh.vertices, np.float32))
         m2.triangle.indices = o3d.core.Tensor(np.asarray(self.mesh.faces[~floor], np.int32))
