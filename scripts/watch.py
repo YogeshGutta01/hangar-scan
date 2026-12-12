@@ -2,6 +2,7 @@
 
     python scripts/watch.py                   # cavity box test object
     python scripts/watch.py pipe 4            # any test object + seed
+    python scripts/watch.py tilted_plate 12 wall   # same object + seed, placed near a wall (as in the batch)
     python scripts/watch.py path/to/obj.stl   # your own STL
 
 What you see:
@@ -39,7 +40,8 @@ DELAY_S = 0.05  # pause per capture; raise it to slow the replay down
 
 arg = sys.argv[1] if len(sys.argv) > 1 else "cavity_box"
 if arg in OBJECTS:
-    stl = make(arg, ROOT / "runs" / "watch", seed=int(sys.argv[2]) if len(sys.argv) > 2 else 2)
+    stl = make(arg, ROOT / "runs" / "watch", seed=int(sys.argv[2]) if len(sys.argv) > 2 else 2,
+               near_wall="wall" in sys.argv[3:])
 else:
     stl = Path(arg)
 
