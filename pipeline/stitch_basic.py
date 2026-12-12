@@ -6,8 +6,19 @@ import open3d as o3d
 from sim.poses import transform
 
 
+def compact(pts, voxel=0.002):
+    """Thin one capture to one point per 2 mm voxel (sensor frame) and store as float32.
+    Keeps memory bounded on large scans (thousands of captures); the 3 mm scoring
+    threshold is unaffected."""
+    if len(pts) == 0:
+        return pts.astype(np.float32)
+    pc = o3d.geometry.PointCloud(o3d.utility.Vector3dVector(pts)).voxel_down_sample(voxel)
+    return np.asarray(pc.points, dtype=np.float32)
+
+
 def stitch(captures, hmap, structure_margin=0.05, voxel=0.003):
-    pts = np.vstack([transform(T, p) for p, T in captures if len(p)]) if captures else np.zeros((0, 3))
+    parts = [transform(T, p.astype(np.float64)) for p, T in captures if len(p)]
+    pts = np.vstack(parts) if parts else np.zeros((0, 3))
     if len(pts) == 0:
         return pts
     pts = pts[hmap.distance_to_structure(pts) > structure_margin]   # drop floor / walls

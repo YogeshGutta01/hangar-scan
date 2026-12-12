@@ -58,6 +58,24 @@ class CoarseModel:
         idx = np.argwhere(self.state == which)
         return self.origin + (idx + 0.5) * self.voxel
 
+    def unknown_near_occupied(self, radius=0.4) -> np.ndarray:
+        """Centres of unknown voxels within `radius` of an occupied voxel: where unseen parts
+        of the object can be. (Unknown space far from anything seen is lidar shadow or air
+        no ray crossed, e.g. high above a large object.)"""
+        r = max(1, int(round(radius / self.voxel)))
+        g = np.mgrid[-r:r + 1, -r:r + 1, -r:r + 1].reshape(3, -1).T
+        offsets = g[np.linalg.norm(g, axis=1) <= r]
+        occ = np.argwhere(self.state == self.OCCUPIED)
+        mask = np.zeros(self.shape, bool)       # sparse dilation: memory stays one bool grid
+        hi = np.array(self.shape)
+        for off in offsets:
+            q = occ + off
+            q = q[np.all((q >= 0) & (q < hi), axis=1)]
+            t = tuple(q.T)
+            mask[t] |= self.state[t] == self.UNKNOWN
+        idx = np.argwhere(mask)
+        return self.origin + (idx + 0.5) * self.voxel
+
     def summary(self) -> str:
         n = [int((self.state == k).sum()) for k in (0, 1, 2)]
         size = self.aabb_max - self.aabb_min

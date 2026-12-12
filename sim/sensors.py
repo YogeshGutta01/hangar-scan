@@ -85,10 +85,46 @@ class Lidar:
         return d_s * t[:, None]
 
 
+class StereoDepth:
+    """Active stereo depth camera (Intel RealSense D435 class).
+
+    Pinhole grid over the datasheet FOV, subsampled 8x (160 x 90 rays) to keep patrols fast.
+    Depth error grows with the square of distance (stereo): sigma(d) = e2 * 2 m * (d / 2 m)^2,
+    where e2 is the RMS error at 2 m in config (2 %).
+    """
+
+    def __init__(self, cfg: dict, subsample: int = 8, rng=None):
+        self.cfg = cfg
+        self.rng = rng or np.random.default_rng()
+        w, h = cfg["resolution_px"]
+        fx, fy = np.radians(cfg["fov_deg"][0]) / 2, np.radians(cfg["fov_deg"][1]) / 2
+        u = np.linspace(-np.tan(fx), np.tan(fx), w // subsample)
+        v = np.linspace(-np.tan(fy), np.tan(fy), h // subsample)
+        uu, vv = np.meshgrid(u, v)
+        d = np.stack([uu.ravel(), vv.ravel(), np.ones(uu.size)], axis=1)
+        self._dirs_sensor = d / np.linalg.norm(d, axis=1, keepdims=True)
+        self.rmin, self.rmax = cfg["range_m"]
+        self.e2 = cfg["noise"]["error_pct_at_2m"] / 100.0
+
+    def sigma(self, d):
+        return self.e2 * 2.0 * (np.asarray(d) / 2.0) ** 2
+
+    def capture(self, scene: TruthScene, world_T_sensor: np.ndarray) -> np.ndarray:
+        R, o = world_T_sensor[:3, :3], world_T_sensor[:3, 3]
+        dirs_w = self._dirs_sensor @ R.T
+        t, _, _ = scene.raycast(np.repeat(o[None], len(dirs_w), 0), dirs_w)
+        keep = np.isfinite(t) & (t >= self.rmin) & (t <= self.rmax)
+        t, d_s = t[keep], self._dirs_sensor[keep]
+        t = t + self.rng.normal(0.0, 1.0, len(t)) * self.sigma(t)
+        return d_s * t[:, None]
+
+
 def make_sensor(cfg: dict, rng=None):
     kind = cfg["type"]
     if kind == "structured_light":
         return AreaCamera(cfg, rng=rng)
+    if kind == "stereo_depth":
+        return StereoDepth(cfg, rng=rng)
     if kind.startswith("lidar") and kind != "lidar_2d":
         return Lidar(cfg, rng=rng)
     raise NotImplementedError(f"sensor type {kind} not simulated yet")

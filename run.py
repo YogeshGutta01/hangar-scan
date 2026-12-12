@@ -29,17 +29,27 @@ def load_config():
     return sensors, robots, total
 
 
-def run(object_stl: Path, out: Path, run_dir: Path, seed: int = 0, verbose=True):
-    from pipeline.execute import scan_with_ground_unit
+def run(object_stl: Path, out: Path, run_dir: Path, seed: int = 0, verbose=True, hooks=None):
+    """hooks (optional, for viewers): dict with any of
+    on_patrol(unit_index, xy, yaw, t, new_points), on_found(model),
+    on_ground(unit_name, points_cam, est_T, xy, yaw, t), on_crane(points_cam, est_T, xyz, t)."""
+    import numpy as np
+
+    from pipeline.execute import scan_with_crane, scan_with_ground_unit, split_views
     from pipeline.map import HangarMap
+    from pipeline.patrol import patrol
     from pipeline.plan_basic import shell_views
+    from pipeline.plan_crane import crane_views
+    from pipeline.plan_surface import surface_views
     from pipeline.search import find_object, overview_lidar_poses
     from pipeline.stitch_basic import stitch
     from sim.clock import RunLog
+    from sim.crane import CraneHead
     from sim.io import write_ply
     from sim.robots import GroundUnit
     from sim.world import World
 
+    hooks = hooks or {}
     sensors, robots, _ = load_config()
     cfgs = {s["id"]: s for s in sensors}
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -51,31 +61,67 @@ def run(object_stl: Path, out: Path, run_dir: Path, seed: int = 0, verbose=True)
     world = World(HANGAR_STL, object_stl, cfgs, seed=seed)
     for n, T in overview_lidar_poses().items():
         world.install_fixed(n, "overview_lidar", T)
-    unit = GroundUnit("ground_1", world, robots, log=log, seed=seed + 1)
+    units = [GroundUnit(f"ground_{i + 1}", world, robots, log=log, seed=seed + 1 + i) for i in range(2)]
+    units[0].base_xy, units[1].base_xy = np.array([-38.0, -34.5]), np.array([38.0, 34.5])  # staging corners
+    crane = CraneHead(world, robots, log=log, seed=seed + 7, start=robots["crane_head"]["park_xyz_m"])
 
     # --- pipeline side: only sensor data + hangar map from here on ------------------------
     hmap = HangarMap(HANGAR_STL)
     t0 = time.perf_counter()
-    model, _ = find_object(world, hmap)
+    SEARCH_S = 10.0
+    model, _ = find_object(world, hmap, seconds=SEARCH_S)
+    for a in units + [crane]:
+        a.agent.t = SEARCH_S
+    how = "overview lidars"
     if model is None:
-        say("search: nothing found by the overview lidars (small object) - floor patrol comes in Step 6")
-        write_ply(__import__("numpy").zeros((0, 3)), out)
-        log.event("end", result="not_found")
-        return {"found": False}
-    say(f"search: {model.summary()}")
-    unit.agent.t = 10.0  # the 10 s lidar search happens first
+        say("search: overview lidars see nothing -> floor patrol with both ground units")
+        model, info = patrol(units, hmap, on_step=hooks.get("on_patrol"))
+        how = f"floor patrol ({info['frames']} depth frames)"
+        if model is None:
+            write_ply(np.zeros((0, 3)), out)
+            log.event("end", result="not_found", sim_time_s=info["t"])
+            say(f"search: nothing found after a full floor patrol ({info['t'] / 60:.1f} min)")
+            return {"found": False, "sim_time_s": info["t"]}
+        t_found = info["t"]
+        for a in units + [crane]:
+            a.agent.t = max(a.agent.t, t_found)
+    say(f"search: found by {how} at {units[0].agent.t / 60:.1f} min: {model.summary()}")
+    if hooks.get("on_found"):
+        hooks["on_found"](model)
 
-    views = shell_views(model)
-    captures, skipped = scan_with_ground_unit(unit, views, model, hmap)
-    say(f"scan:   {len(captures)} captures of {len(views)} planned views "
-        f"(skipped: {skipped['reach']} out of reach, {skipped['planner_unsafe']} too close, "
-        f"{skipped['collision']} COLLISIONS); "
-        f"simulated time {unit.agent.t / 60:.1f} min, battery {100 * unit.agent.battery.level:.0f}%")
-    cloud = stitch(captures, hmap)
+    # ground units: side and low views, split between the two units
+    big = np.linalg.norm(model.aabb_max[:2] - model.aabb_min[:2]) > 8.0
+    views_a, views_b = split_views(surface_views(model) if big else shell_views(model), model)
+    caps, stats = [], {}
+    for u, v in zip(units, (views_a, views_b)):
+        hook = hooks.get("on_ground")
+        c, sk = scan_with_ground_unit(u, v, model, hmap,
+                                      on_capture=(lambda *a, _n=u.name: hook(_n, *a)) if hook else None)
+        caps += c
+        stats[u.name] = (len(c), len(v), sk)
+    # crane: top-down views, in parallel with the ground units. Skipped when the arms can
+    # already look down on the top (low objects): lowering the head from 17 m takes minutes.
+    GROUND_MAX_CAM_Z = 2.6
+    if model.aabb_max[2] + 1.0 <= GROUND_MAX_CAM_Z:
+        stations, travel_z = np.zeros((0, 3)), None
+    else:
+        stations, travel_z = crane_views(model, crane)
+    c, sk = scan_with_crane(crane, stations, travel_z, model, hmap, on_capture=hooks.get("on_crane"))
+    caps += c
+    stats["crane"] = (len(c), len(stations), sk)
+    for name, (n, planned, sk) in stats.items():
+        say(f"scan:   {name}: {n} captures of {planned} planned; skipped {sk}")
+    t_end = max(a.agent.t for a in units + [crane])
+    ncol = sum(sk.get("collision", 0) for _, _, sk in stats.values())
+    say(f"time:   {t_end / 60:.1f} min simulated (ground {units[0].agent.t / 60:.1f} / "
+        f"{units[1].agent.t / 60:.1f}, crane {crane.agent.t / 60:.1f}); collisions {ncol}")
+
+    cloud = stitch(caps, hmap)
     write_ply(cloud, out)
     say(f"output: {len(cloud):,} points -> {out}  ({time.perf_counter() - t0:.1f} s compute)")
-    log.event("end", result="ok", points=len(cloud), sim_time_s=unit.agent.t, captures=len(captures))
-    return {"found": True, "captures": len(captures), "sim_time_s": unit.agent.t, "points": len(cloud)}
+    log.event("end", result="ok", points=len(cloud), sim_time_s=t_end, captures=len(caps))
+    return {"found": True, "captures": len(caps), "sim_time_s": t_end, "points": len(cloud),
+            "crane_captures": stats["crane"][0], "collisions": ncol, "found_by": how}
 
 
 def main():

@@ -21,7 +21,13 @@ class HangarMap:
     def distance_to_structure(self, pts: np.ndarray) -> np.ndarray:
         """Unsigned distance (m) from each point to the nearest hangar surface."""
         q = o3d.core.Tensor(pts.astype(np.float32))
-        return self._scene.compute_distance(q).numpy().astype(float)
+        d = self._scene.compute_distance(q).numpy().astype(float)
+        # Open3D's closest-point query on the hangar's very large floor triangles is off by up
+        # to ~4 cm (float32). The floor is the plane z = 0 (hangar spec), so use it exactly.
+        on_floor = self.inside(pts + [0, 0, 1e-3]) | (np.abs(pts[:, 2]) < 0.5)
+        on_floor &= np.all((pts[:, :2] > self.interior_min[:2]) & (pts[:, :2] < self.interior_max[:2]), axis=1)
+        d[on_floor] = np.minimum(d[on_floor], np.abs(pts[on_floor, 2]))
+        return d
 
     def inside(self, pts: np.ndarray) -> np.ndarray:
         return np.all((pts > self.interior_min) & (pts < self.interior_max), axis=1)

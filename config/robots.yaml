@@ -12,6 +12,10 @@ robots:
     keep_clear_z_m: 18.0          # from GMR sample: keep-clear band z >= 18 m
     hook_min_z_m: 19.5            # hangar spec: hook block hangs to 19.5 m (parked)
     runway_underside_z_m: 20.0    # hangar spec
+    travel_x_m: [-38.0, 38.0]     # estimated: bridge end-stop limits along the runways
+    travel_y_m: [-33.5, 33.5]     # estimated: trolley limits across the bridge
+    pose_error: {xy_mm: 5, z_mm: 3, tilt_deg: 0.1, yaw_deg: 0.1}  # estimated: encoders + residual sway after settling
+    park_xyz_m: [12.0, 6.0, 17.0] # hangar spec: bridge parked at x = 12 m, trolley at y = 6 m
     power: mains
     estimated: true
 
@@ -26,6 +30,7 @@ robots:
     max_speed_mps: 2.0
     scan_speed_mps: 1.0           # our cap while carrying the arm + lift (tip-over margin, as in GMR sample)
     accel_mps2: 0.5               # estimated
+    turn_rate_dps: 30             # estimated: on-the-spot turn while loaded
     battery_runtime_h: 8.33       # 8 h 20 min at max payload
     charge_time_h: 0.75           # 10-90% with MiR Charge 48V (1 h 10 min with cable charger)
     positioning_accuracy_moving: {x_mm: 100, y_mm: 83, yaw_deg: 3.4}

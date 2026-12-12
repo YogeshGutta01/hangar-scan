@@ -8,17 +8,16 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from pipeline.search import CoarseModel
+from pipeline.stitch_basic import compact
 
 
 class ClearanceMap:
-    """Obstacles = occupied voxels + unknown voxels close to the detected object (where hidden
-    parts of it could be). Unknown floor further out is lidar shadow; the AMR's own safety
+    """Obstacles = occupied voxels + unknown voxels within 0.4 m of them (where hidden parts of
+    the object could be). Unknown floor further out is lidar shadow; the AMR's own safety
     scanners and depth cameras cover that while it drives (modelled as clear in Step 4)."""
 
     def __init__(self, model: CoarseModel, hmap, clearance=0.3, unknown_margin=0.4):
-        unk = model.centers(CoarseModel.UNKNOWN)
-        near = np.all((unk > model.aabb_min - unknown_margin) & (unk < model.aabb_max + unknown_margin), axis=1)
-        obst = np.vstack([model.centers(CoarseModel.OCCUPIED), unk[near]])
+        obst = np.vstack([model.centers(CoarseModel.OCCUPIED), model.unknown_near_occupied(unknown_margin)])
         self.tree = cKDTree(obst) if len(obst) else None
         self.hmap, self.clear = hmap, clearance
         self.half_voxel = model.voxel * 0.87
@@ -61,7 +60,39 @@ def scan_with_ground_unit(unit, views, model, hmap, min_drive_m=0.3, on_capture=
             skipped["collision"] += 1
             continue
         pts, est_T = unit.capture(cam_T)
-        captures.append((pts, est_T))
+        captures.append((compact(pts), est_T))
         if on_capture is not None:  # viewer hook: (points in camera frame, estimated pose, base pose)
             on_capture(pts, est_T, xy, yaw, unit.agent.t)
     return captures, skipped
+
+
+def scan_with_crane(crane, stations, travel_z, model, hmap, on_capture=None):
+    """Visit the crane stations in order. Planner-side safety: the head box must clear the
+    hangar structure and the sensed object (ClearanceMap); the simulator logs any contact."""
+    cmap = ClearanceMap(model, hmap)
+    captures, skipped = [], {"planner_unsafe": 0, "collision": 0}
+    hx, hy, hz = 0.4, 0.3, 0.5
+    for p in stations:
+        probe = np.array([(p[0] + sx * hx, p[1] + sy * hy, p[2] + z) for sx in (-1, 0, 1)
+                          for sy in (-1, 0, 1) for z in (0.0, hz)])
+        if not cmap.ok_points(probe).all():
+            skipped["planner_unsafe"] += 1
+            continue
+        if not crane.move_to(p, travel_z=travel_z(crane.pos, p)):
+            skipped["collision"] += 1
+            continue
+        pts, est_T = crane.capture()
+        captures.append((compact(pts), est_T))
+        if on_capture is not None:
+            on_capture(pts, est_T, p, crane.agent.t)
+    return captures, skipped
+
+
+def split_views(views, model):
+    """Give each ground unit the views on its half of the object (by bearing from the centre),
+    so the two units work on opposite sides at the same time."""
+    c = (model.aabb_min + model.aabb_max) / 2
+    ang = np.array([np.arctan2(T[1, 3] - c[1], T[0, 3] - c[0]) for T in views])
+    a = [T for T, x in zip(views, ang) if -np.pi / 2 <= x < np.pi / 2]
+    b = [T for T, x in zip(views, ang) if not (-np.pi / 2 <= x < np.pi / 2)]
+    return a, b

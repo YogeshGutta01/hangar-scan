@@ -98,6 +98,6 @@ sensors:
       model: depth_pct
       error_pct_at_2m: 2.0
     estimated: true
-    note: "D435 values from Intel's published D435 specs (verify); used for AMR obstacle detection only."
+    note: "D435 values from Intel's published D435 specs. Front camera (0.30 m up, tilted 25 deg down) also drives the Step 6 floor patrol that finds parts too small for the overview lidars (pipeline/patrol.py). Its points are never put in the output cloud."
 
 # Total: 6 + 1 + 2 + 3 + 4 + 4 = 20 of 20 (budget full).

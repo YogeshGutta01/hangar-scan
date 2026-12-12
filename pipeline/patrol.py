@@ -1,0 +1,87 @@
+"""Step 6: floor patrol for objects too small or too low for the overview lidars.
+
+Both AMRs drive lanes across the floor (one from each long wall towards the middle) and
+watch the floor ahead with their front RealSense D435. A depth point counts as "new" if it
+sits higher above the hangar floor/structure than k sigma of the D435 depth noise at its
+range. New points are clustered; a cluster seen in at least two frames is the object.
+The patrol stops as soon as one unit confirms an object (the challenge has one object).
+
+Only the hangar map and sensor data are used.
+"""
+import numpy as np
+import open3d as o3d
+
+from pipeline.search import coarse_model
+from sim.poses import transform
+
+
+def lanes(hmap, spacing=2.0, wall_margin=1.2, step=0.5):
+    """Lane centre lines along x, from the south wall to the north wall."""
+    lo, hi = hmap.interior_min[:2] + wall_margin, hmap.interior_max[:2] - wall_margin
+    ys = np.arange(lo[1], hi[1] + 1e-6, spacing)
+    xs = np.arange(lo[0], hi[0] + 1e-6, step)
+    return ys, xs
+
+
+def patrol(units, hmap, max_range=1.5, k=4.0, min_height=0.05, eps=0.08, min_points=8,
+           on_step=None, keep_frames=40):
+    """units: two GroundUnits. Returns (CoarseModel or None, info dict)."""
+    ys, xs = lanes(hmap)
+    half = len(ys) // 2
+    plans = [list(ys[:half]), list(ys[half:][::-1])]          # unit 0 from the south, unit 1 from the north
+    route = []
+    for u, lane_ys in zip(units, plans):
+        wp = []
+        for i, y in enumerate(lane_ys):
+            row = xs if i % 2 == 0 else xs[::-1]
+            yaw = 0.0 if i % 2 == 0 else np.pi
+            wp += [((x, y), yaw) for x in row]
+        route.append(wp)
+    idx = [0, 0]
+    hits, frames = [], []          # world points flagged as new, with the frame id they came from
+    history = [[], []]             # recent (origin, points) per unit, for the coarse model
+    sigma_fn = units[0].depth_sigma
+    fid = 0
+    while idx[0] < len(route[0]) or idx[1] < len(route[1]):
+        # advance the unit that is earlier on the shared clock
+        live = [i for i in (0, 1) if idx[i] < len(route[i])]
+        i = min(live, key=lambda j: units[j].agent.t)
+        u = units[i]
+        (xy, yaw) = route[i][idx[i]]
+        idx[i] += 1
+        if not u.patrol_move(np.array(xy), yaw):
+            continue                                       # simulator stopped a collision (logged)
+        pts_c, est_T = u.depth_capture()
+        if not len(pts_c):
+            continue
+        r = np.linalg.norm(pts_c, axis=1)
+        pts_c, r = pts_c[r <= max_range], r[r <= max_range]
+        w = transform(est_T, pts_c)
+        history[i] = (history[i] + [(est_T[:3, 3].copy(), w)])[-keep_frames:]
+        h = hmap.distance_to_structure(w)
+        new = w[h > np.maximum(min_height, k * sigma_fn(r))]
+        if on_step is not None:
+            on_step(i, xy, yaw, u.agent.t, new)
+        if len(new):
+            hits.append(new)
+            frames.append(np.full(len(new), fid))
+        fid += 1
+        if not hits:
+            continue
+        P, F = np.vstack(hits), np.concatenate(frames)
+        if len(P) < min_points:
+            continue
+        lab = np.asarray(o3d.geometry.PointCloud(o3d.utility.Vector3dVector(P)).cluster_dbscan(eps, min_points))
+        for c in range(lab.max() + 1):
+            m = lab == c
+            if len(np.unique(F[m])) >= 2:              # confirmed in two frames
+                obj = P[m]
+                orig = np.vstack([np.repeat(o[None], len(p), 0) for o, p in history[0] + history[1]])
+                ends = np.vstack([p for _, p in history[0] + history[1]])
+                near = np.flatnonzero(np.linalg.norm(ends - obj.mean(0), axis=1) < 3.0)
+                if len(near) > 20000:                    # free-space carving is per ray: cap it
+                    near = np.random.default_rng(0).choice(near, 20000, replace=False)
+                model = coarse_model(obj, orig[near], ends[near], voxel=0.05, pad=0.6)
+                model.needs_inspection = True
+                return model, {"found_by": u.name, "t": u.agent.t, "frames": fid}
+    return None, {"found_by": None, "t": max(x.agent.t for x in units), "frames": fid}

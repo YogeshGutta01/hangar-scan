@@ -14,7 +14,12 @@ import trimesh
 from scipy.spatial.transform import Rotation as R
 
 from sim.clock import Agent, Battery, move_time
+from sim.poses import look_at
 from sim.truth.collision import CollisionChecker
+
+# MiR600 front 3D camera: RealSense D435 at the front edge, 0.30 m up, tilted 25 deg down
+# (estimated mount; the MiR600 uses it to see low obstacles ahead).
+D435_BASE_T = look_at((0.70, 0.0, 0.30), (0.70 + np.cos(np.radians(25)), 0.0, 0.30 - np.sin(np.radians(25))))
 
 
 class GroundUnit:
@@ -28,6 +33,7 @@ class GroundUnit:
         self.shoulder_z_range = (self.deck_z + 0.25, self.deck_z + 0.25 + lift["stroke_m"])
         self.speed = amr["scan_speed_mps"]
         self.accel = amr["accel_mps2"]
+        self.turn_rate = np.radians(amr.get("turn_rate_dps", 30.0))
         self.lift_speed = lift["speed_mps"]
         self.tcp_speed = arm["tcp_speed_mps"]
         n = amr["odometry_noise_per_station"]
@@ -45,6 +51,9 @@ class GroundUnit:
         self.true_base = np.eye(4)
         self.cam_xyz = None
         self.captures = 0
+        self.depth = f"{name}_d435"
+        world.install_mobile(self.depth, "amr_depth_cam")
+        self.depth_sigma = world._sensors[self.depth].sigma
 
     # -- geometry helpers --------------------------------------------------------------------
     def _base_T(self, xy, yaw, z=None):
@@ -76,8 +85,11 @@ class GroundUnit:
     # -- actions -----------------------------------------------------------------------------
     def drive_to(self, xy, yaw):
         dist = float(np.linalg.norm(np.asarray(xy) - self.base_xy))
-        if dist > 1e-3:
-            self.agent.spend(move_time(dist, self.speed, self.accel), "drive", to=np.round(xy, 3).tolist())
+        turn = abs((yaw - self.base_yaw + np.pi) % (2 * np.pi) - np.pi)
+        if dist > 1e-3 or turn > 1e-3:
+            t = move_time(dist, self.speed, self.accel) if dist > 1e-3 else 0.0
+            t += turn / self.turn_rate                         # turn on the spot
+            self.agent.spend(t, "drive", to=np.round(xy, 3).tolist())
         sxy, sz, syaw, srp = self.noise
         err = np.eye(4)
         err[:3, :3] = R.from_euler("xyz", [self.rng.normal(0, np.radians(srp)), self.rng.normal(0, np.radians(srp)),
@@ -85,6 +97,25 @@ class GroundUnit:
         err[:3, 3] = (self.rng.normal(0, sxy), self.rng.normal(0, sxy), self.rng.normal(0, sz))
         self.base_xy, self.base_yaw = np.asarray(xy, float), yaw
         self.true_base = self._base_T(xy, yaw, z=0.0) @ err  # odometry error, unknown to the pipeline
+
+    def patrol_move(self, xy, yaw):
+        """Drive one patrol step. The simulator checks the AMR body at the new pose and
+        stops (logs, returns False) on contact."""
+        hits = self.cc.check(self.name + "_base", self.base_mesh, self._base_T(xy, yaw))
+        if hits:
+            for h in hits:
+                if self.log is not None:
+                    self.log.event("collision", agent=self.name, t=round(self.agent.t, 3), **h)
+            return False
+        self.drive_to(xy, yaw)
+        return True
+
+    def depth_capture(self):
+        """Front D435 frame while driving (no extra time). Returns (points in camera frame,
+        estimated camera pose from odometry)."""
+        true_T = self.true_base @ D435_BASE_T
+        est_T = self._base_T(self.base_xy, self.base_yaw, z=0.0) @ D435_BASE_T
+        return self.world.capture_mobile(self.depth, true_T), est_T
 
     def execute_pose(self, cam_T, xy, yaw):
         """Simulator executes the move; returns False (and logs) if it collides."""
