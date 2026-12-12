@@ -11,3 +11,4 @@ rtree
 python-fcl
 manifold3d
 reportlab
+plotly
