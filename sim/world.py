@@ -40,5 +40,20 @@ class World:
         self.calibrated_pose[name] = _perturb(world_T_sensor, self._rng, survey_pos_sigma_m, survey_ang_sigma_deg)
 
     def capture(self, name: str, **kw) -> np.ndarray:
-        """Noisy points in the sensor frame."""
+        """Noisy points in the sensor frame (fixed sensors)."""
         return self._sensors[name].capture(self._scene, self._true_pose[name], **kw)
+
+    # ---- mobile sensors -------------------------------------------------------------------
+    def install_mobile(self, name: str, cfg_id: str):
+        self._sensors[name] = make_sensor(self.sensor_cfgs[cfg_id], rng=self._rng)
+
+    def capture_mobile(self, name: str, true_world_T_sensor: np.ndarray) -> np.ndarray:
+        """The robot layer (sim/robots.py) owns the true pose; the pipeline only ever sees the
+        points (sensor frame) and its own pose estimate."""
+        self._true_pose[name] = true_world_T_sensor
+        return self._sensors[name].capture(self._scene, true_world_T_sensor)
+
+    @property
+    def collision_meshes(self):
+        """For the simulator's collision checker only (sim/robots.py)."""
+        return self._scene.hangar, self._scene.object

@@ -17,6 +17,8 @@ Step checks:
 ```bash
 python scripts/step2_demo.py     # simulated camera, lidar and collision log
 python scripts/step3_demo.py     # lidar search on 5 test objects
+python scripts/step4_demo.py     # gate 1: STL in, PLY out, scored
+python eval/score.py object.stl scan.ply   # score any run
 ```
 
 Docker:
