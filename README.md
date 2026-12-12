@@ -16,6 +16,7 @@ Step checks:
 
 ```bash
 python scripts/step2_demo.py     # simulated camera, lidar and collision log
+python scripts/step3_demo.py     # lidar search on 5 test objects
 ```
 
 Docker:
