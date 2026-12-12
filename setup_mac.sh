@@ -19,8 +19,6 @@ eval "$("$CONDA" shell.bash hook)"
 conda create -y -n hangar python=3.11
 conda activate hangar
 pip install -r requirements.txt
-# Optional: Embree makes raycasting about 10x faster. Skip if it fails to install.
-pip install embreex || echo "embreex not available on this Mac - trimesh will use its slower raycaster"
 python run.py --check
 
 # Make 'conda' available in new zsh Terminal windows

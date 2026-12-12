@@ -12,6 +12,12 @@ python run.py --check                                # validates config + hangar
 python run.py --object path/to/object.stl --out scan.ply
 ```
 
+Step checks:
+
+```bash
+python scripts/step2_demo.py     # simulated camera, lidar and collision log
+```
+
 Docker:
 
 ```bash
