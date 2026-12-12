@@ -45,3 +45,9 @@ docker run --rm hangar-scan
 
 Only `sim/truth/` and `eval/` open the object STL. Every point in the output comes from a
 simulated sensor measurement, stitched with estimated (not ground-truth) poses.
+
+## Tools used
+
+- **Claude (Anthropic)**: an AI assistant that helped write and test the code, research hardware specs and prices, and draft the BOM and docs. I made the design decisions, reviewed the results and ran everything on my own machine. Earlier commits carry a `Co-Authored-By: Claude` line.
+- **Python 3.11** with Open3D, trimesh, python-fcl, manifold3d, NumPy and SciPy for the simulation, raycasting, collision checks and scoring.
+- **Plotly** for the 3D design view and **ReportLab** for the BOM PDF.
