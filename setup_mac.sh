@@ -16,6 +16,9 @@ fi
 echo "Using conda at $CONDA"
 eval "$("$CONDA" shell.bash hook)"
 
+# Open3D on macOS needs Homebrew's libusb
+if command -v brew >/dev/null; then brew list libusb >/dev/null 2>&1 || brew install libusb; else echo "Install Homebrew, then: brew install libusb"; fi
+
 conda create -y -n hangar python=3.11
 conda activate hangar
 pip install -r requirements.txt
