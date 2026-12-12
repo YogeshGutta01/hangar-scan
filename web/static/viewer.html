@@ -16,23 +16,45 @@
   <div class="stats" id="stats"></div>
 </div>
 
+<div class="panel">
+  <div class="grp"><span class="cap">Layers</span>
+    <label><input type="checkbox" id="l-object" checked> Object</label>
+    <label><input type="checkbox" id="l-cloud" checked> Point cloud</label>
+    <label><input type="checkbox" id="l-hangar" checked> Hangar (cutaway)</label>
+    <label><input type="checkbox" id="l-robots" checked> Robots</label>
+    <label><input type="checkbox" id="l-paths"> Paths</label>
+  </div>
+  <div class="grp"><span class="cap">Point colour</span>
+    <span class="seg"><button data-color="sensor" class="on">Sensor</button><button data-color="height">Height</button></span>
+  </div>
+  <div class="grp"><span class="cap">View</span>
+    <button id="v-reset" class="secondary">Reset view</button>
+    <button id="v-below" class="secondary">Below the wing</button>
+    <button id="v-top" class="secondary">Top view</button>
+  </div>
+</div>
+
 <div class="legend">
-  <div><i style="background:#ff9a1f"></i>Ground units (MiR600 + lift + CRX arm + Zivid)</div>
-  <div><i style="background:#4d8dff"></i>Crane sensor head (Zivid, looking down)</div>
+  <div><i style="background:#e0458c"></i>Points: Zivid 2+ M130 on the ground units</div>
+  <div><i style="background:#3d7bff"></i>Points: Zivid 2+ L110 on the crane head</div>
+  <div><i style="background:#ff9a1f"></i>Ground units (MiR600 + lift + CRX arm)</div>
+  <div><i style="background:#4d8dff"></i>Crane sensor head</div>
   <div><i style="background:#ff4d4d"></i>Leica AT960 laser trackers</div>
   <div><i style="background:#5be37d"></i>Camera field of view</div>
   <div><i style="background:#f2c200"></i>Floor patrol hits / object box</div>
-  <div><i style="background:linear-gradient(90deg,#440154,#21918c,#fde725)"></i>Scan points, coloured by height</div>
+  <div><i style="background:linear-gradient(90deg,#440154,#21918c,#fde725)"></i>Height colouring (Point colour: Height)</div>
 </div>
 
 <div class="result" id="result" hidden></div>
 
 <div class="controls">
   <button id="play">Pause</button>
+  <button id="restart" class="secondary">Restart</button>
+  <button id="jump" class="secondary">Jump to end</button>
   <span class="t" id="clock">0.0 min</span>
   <input type="range" id="scrub" min="0" max="1000" value="0">
   <label>Speed <input type="range" id="speed" min="0" max="1000" value="630"> <span id="speedv">50×</span></label>
-  <label><input type="checkbox" id="follow" checked> Follow object</label>
+  <label><input type="checkbox" id="follow" checked> Follow</label>
   <a href="index.html">New scan</a>
   <span id="links"></span>
 </div>

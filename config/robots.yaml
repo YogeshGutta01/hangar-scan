@@ -15,7 +15,7 @@ robots:
     travel_x_m: [-38.0, 38.0]     # estimated: bridge end-stop limits along the runways
     travel_y_m: [-33.5, 33.5]     # estimated: trolley limits across the bridge
     pose_error: {xy_mm: 5, z_mm: 3, tilt_deg: 0.1, yaw_deg: 0.1}  # estimated: encoders + residual sway after settling
-    park_xyz_m: [12.0, 6.0, 17.0] # hangar spec: bridge parked at x = 12 m, trolley at y = 6 m
+    park_xyz_m: [-12.0, 6.0, 17.0] # hangar spec: bridge parked at x = -12 m, trolley at y = 6 m
     power: mains
     estimated: true
 

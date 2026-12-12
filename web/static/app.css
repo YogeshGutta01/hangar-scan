@@ -48,3 +48,10 @@ th { color: var(--muted); font-weight: 500; }
 .badge { font-size: 11px; padding: 2px 7px; border-radius: 10px; background: #2a323c; margin-left: 8px; vertical-align: 2px; }
 .badge.live { background: var(--bad); color: #fff; }
 .result { position: fixed; right: 14px; bottom: 64px; background: #0f1317e6; border-radius: 8px; padding: 10px 14px; font-size: 13px; }
+.panel { position: fixed; left: 14px; top: 92px; background: #0f1317d9; border-radius: 8px; padding: 10px 12px; font-size: 13px; display: flex; flex-direction: column; gap: 8px; max-width: 300px; }
+.panel .grp { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.panel .cap { width: 100%; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.panel button { padding: 4px 10px; font-size: 12px; }
+.seg { display: inline-flex; border-radius: 6px; overflow: hidden; }
+.seg button { border-radius: 0; background: #2a323c; color: var(--fg); }
+.seg button.on { background: var(--acc); color: #111; }

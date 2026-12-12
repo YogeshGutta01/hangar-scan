@@ -32,39 +32,71 @@ resize();
 controls.addEventListener("start", () => { $("follow").checked = false; });
 
 // hangar: the only map the pipeline has
+// cutaway: draw only back faces, so walls between the camera and the hangar's inside vanish
+const layers = { object: new THREE.Group(), cloud: new THREE.Group(), hangar: new THREE.Group(), robots: new THREE.Group(), paths: new THREE.Group() };
+Object.values(layers).forEach((g) => scene.add(g));
+// The hangar is split into roof, four walls and the rest; the roof and the walls on the
+// camera's side are hidden each frame so the inside stays visible from any angle.
+const cut = {};
+const IN = { x: 40.0, y: 36.0, roof: 24.5 };
 new STLLoader().load("hangar.stl", (g) => {
-  g.computeVertexNormals();
-  scene.add(new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: 0x8090a0, transparent: true, opacity: 0.13, side: THREE.DoubleSide, depthWrite: false })));
-  scene.add(new THREE.LineSegments(new THREE.EdgesGeometry(g, 35), new THREE.LineBasicMaterial({ color: 0x4a5866, transparent: true, opacity: 0.55 })));
+  const P = g.attributes.position.array, parts = { roof: [], xp: [], xn: [], yp: [], yn: [], rest: [] };
+  for (let i = 0; i < P.length; i += 9) {
+    const cx = (P[i] + P[i + 3] + P[i + 6]) / 3, cy = (P[i + 1] + P[i + 4] + P[i + 7]) / 3, cz = (P[i + 2] + P[i + 5] + P[i + 8]) / 3;
+    const k = cz > IN.roof ? "roof" : cx > IN.x - 0.05 ? "xp" : cx < -IN.x + 0.05 ? "xn" : cy > IN.y - 0.05 ? "yp" : cy < -IN.y + 0.05 ? "yn" : "rest";
+    for (let j = 0; j < 9; j++) parts[k].push(P[i + j]);
+  }
+  const mat = new THREE.MeshLambertMaterial({ color: 0xa3a7ab, side: THREE.DoubleSide });
+  for (const [k, arr] of Object.entries(parts)) {
+    const gg = new THREE.BufferGeometry();
+    gg.setAttribute("position", new THREE.Float32BufferAttribute(arr, 3));
+    gg.computeVertexNormals();
+    cut[k] = new THREE.Mesh(gg, k === "rest" ? mat : mat.clone());
+    layers.hangar.add(cut[k]);
+  }
 });
-const grid = new THREE.GridHelper(80, 40, 0x26303a, 0x1c242c);
-grid.rotation.x = Math.PI / 2;
-scene.add(grid);
+function updateCutaway() {
+  if (!cut.rest) return;
+  const c = camera.position;
+  cut.roof.visible = c.z < IN.roof - 1;
+  cut.xp.visible = c.x < IN.x; cut.xn.visible = c.x > -IN.x;
+  cut.yp.visible = c.y < IN.y; cut.yn.visible = c.y > -IN.y;
+}
+// the uploaded object, for display only: drawn so the scan can be seen painted onto it.
+// The scan pipeline never reads this file; only the simulator does.
+let objectMesh = null;
+function loadObject() {
+  new STLLoader().load(`runs/${runId}/object.stl`, (g) => {
+    g.computeVertexNormals();
+    objectMesh = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: 0x8c949c, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 }));
+    layers.object.add(objectMesh);
+  });
+}
 
 // ---------- growing point clouds ----------
 function cloud(size, vertexColors, color) {
   const geo = new THREE.BufferGeometry();
-  const o = { cap: 0, n: 0, geo, pos: null, col: null };
+  const o = { cap: 0, n: 0, geo, pos: null, col: null, tag: null };
   o.grow = (cap) => {
-    const pos = new Float32Array(cap * 3), col = new Float32Array(cap * 3);
-    if (o.pos) { pos.set(o.pos.subarray(0, o.n * 3)); col.set(o.col.subarray(0, o.n * 3)); }
-    o.pos = pos; o.col = col; o.cap = cap;
+    const pos = new Float32Array(cap * 3), col = new Float32Array(cap * 3), tag = new Uint8Array(cap);
+    if (o.pos) { pos.set(o.pos.subarray(0, o.n * 3)); col.set(o.col.subarray(0, o.n * 3)); tag.set(o.tag.subarray(0, o.n)); }
+    o.pos = pos; o.col = col; o.tag = tag; o.cap = cap;
     geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
     geo.setAttribute("color", new THREE.BufferAttribute(col, 3));
   };
   o.grow(200000);
-  o.add = (flatMm, colorFn) => {
+  o.add = (flatMm, colorFn, tag = 0) => {
     const k = flatMm.length / 3;
     if (o.n + k > o.cap) o.grow(Math.max(o.cap * 2, o.n + k));
-    for (let i = 0; i < k; i++) {
-      const x = flatMm[3 * i] / 1000, y = flatMm[3 * i + 1] / 1000, z = flatMm[3 * i + 2] / 1000;
-      o.pos.set([x, y, z], (o.n + i) * 3);
-      if (colorFn) o.col.set(colorFn(z), (o.n + i) * 3);
-    }
+    const P = o.pos, C = o.col, base = o.n * 3;
+    for (let i = 0; i < 3 * k; i++) P[base + i] = flatMm[i] * 0.001;
+    o.tag.fill(tag, o.n, o.n + k);
+    if (colorFn) for (let i = 0; i < k; i++) { const c = colorFn(P[base + 3 * i + 2], tag); C[base + 3 * i] = c[0]; C[base + 3 * i + 1] = c[1]; C[base + 3 * i + 2] = c[2]; }
     o.n += k;
     o.dirty = true;
   };
   o.reset = () => { o.n = 0; o.dirty = true; };
+  o.recolor = (fn) => { for (let i = 0; i < o.n; i++) o.col.set(fn(o.pos[3 * i + 2], o.tag[i]), 3 * i); o.dirty = true; };
   o.flush = () => {
     if (!o.dirty) return;
     geo.attributes.position.needsUpdate = true;
@@ -74,7 +106,7 @@ function cloud(size, vertexColors, color) {
     o.dirty = false;
   };
   o.points = new THREE.Points(geo, new THREE.PointsMaterial({ size, vertexColors, sizeAttenuation: true, ...(color !== undefined ? { color } : {}) }));
-  scene.add(o.points);
+  layers.cloud.add(o.points);
   return o;
 }
 const scan = cloud(0.012, true);
@@ -82,6 +114,9 @@ const hits = cloud(0.05, false, 0xf2c200);
 const VIRIDIS = [[0.267, 0.005, 0.329], [0.283, 0.141, 0.458], [0.254, 0.265, 0.53], [0.207, 0.372, 0.553], [0.164, 0.471, 0.558],
   [0.128, 0.567, 0.551], [0.135, 0.659, 0.518], [0.267, 0.749, 0.441], [0.478, 0.821, 0.318], [0.741, 0.873, 0.15], [0.993, 0.906, 0.144]];
 let zLo = 0, zHi = 4;
+const SENSOR_COLORS = { 1: [0.88, 0.27, 0.55], 2: [0.24, 0.48, 1.0] };   // 1 ground Zivid 2+ M130, 2 crane Zivid 2+ L110
+let colorMode = "sensor";
+function pointColor(z, tag) { return colorMode === "sensor" && SENSOR_COLORS[tag] ? SENSOR_COLORS[tag] : heightColor(z); }
 function heightColor(z) {
   const u = Math.min(1, Math.max(0, (z - zLo) / (zHi - zLo || 1))) * (VIRIDIS.length - 1);
   const i = Math.min(VIRIDIS.length - 2, Math.floor(u)), f = u - i;
@@ -90,13 +125,13 @@ function heightColor(z) {
 
 // ---------- agents ----------
 const ORANGE = 0xff9a1f, BLUE = 0x4d8dff, GREEN = 0x5be37d, RED = 0xff4d4d;
-const START = { ground_1: [-38, -34.5, 0], ground_2: [38, 34.5, Math.PI], crane: [12, 6, 17] };
+const START = { ground_1: [-38, -34.5, 0], ground_2: [38, 34.5, Math.PI], crane: [-12, 6, 17] };
 function line(color, n = 2, opts = {}) {
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(n * 3), 3));
   const m = opts.dashed ? new THREE.LineDashedMaterial({ color, dashSize: 0.3, gapSize: 0.2 }) : new THREE.LineBasicMaterial({ color, transparent: true, opacity: opts.opacity ?? 1 });
   const l = new (opts.segments ? THREE.LineSegments : THREE.Line)(g, m);
-  scene.add(l);
+  (opts.layer || layers.robots).add(l);
   return l;
 }
 function setLine(l, pts) {
@@ -124,8 +159,8 @@ function agent(name) {
   const color = crane ? BLUE : ORANGE;
   const body = new THREE.Mesh(crane ? new THREE.BoxGeometry(0.8, 0.8, 0.5) : new THREE.BoxGeometry(1.35, 0.91, 0.32),
     new THREE.MeshLambertMaterial({ color }));
-  scene.add(body);
-  const a = { name, crane, body, track: [], dirty: false, path: line(color, 4096, { opacity: 0.5 }), arm: line(0xf2c200), fr: frustum(crane ? 0x6fa0ff : GREEN),
+  layers.robots.add(body);
+  const a = { name, crane, body, track: [], dirty: false, path: line(color, 4096, { opacity: 0.5, layer: layers.paths }), arm: line(0xf2c200), fr: frustum(crane ? 0x6fa0ff : GREEN),
     cable: crane ? line(0x888888) : null, bridge: crane ? line(0x555f6a) : null, lastCap: null };
   const s = START[name] || [0, 0, 0];
   a.track.push(crane ? { t: 0, x: s[0], y: s[1], z: s[2] } : { t: 0, x: s[0], y: s[1], yaw: s[2] });
@@ -144,7 +179,7 @@ function poseAt(a, t) {
 }
 
 // ---------- trackers, collisions, object box ----------
-const trackerGroup = new THREE.Group(); scene.add(trackerGroup);
+const trackerGroup = new THREE.Group(); layers.robots.add(trackerGroup);
 const collGroup = new THREE.Group(); scene.add(collGroup);
 let trackers = [];
 const laser = line(RED, 2, { dashed: true });
@@ -192,6 +227,7 @@ function apply(e) {
       box = new THREE.Box3Helper(new THREE.Box3(new THREE.Vector3(x0, y0, z0), new THREE.Vector3(x1, y1, z1)), 0xf2c200);
       scene.add(box);
       focus = { c: new THREE.Vector3((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), r: Math.max(x1 - x0, y1 - y0, z1 - z0) };
+      scan.points.material.size = Math.min(0.08, Math.max(0.012, focus.r / 800));
       break;
     }
     case "trackers":
@@ -206,7 +242,7 @@ function apply(e) {
       }
       break;
     case "patrol": if (e.pts.length) hits.add(e.pts); break;
-    case "capture": scan.add(e.pts, heightColor); stats.captures++; agents[e.agent].lastCap = e; break;
+    case "capture": scan.add(e.pts, pointColor, e.kind === "crane" ? 2 : 1); stats.captures++; agents[e.agent].lastCap = e; break;
     case "collision": {
       stats.collisions++;
       const s = new THREE.Mesh(new THREE.SphereGeometry(0.3, 16, 12), new THREE.MeshBasicMaterial({ color: RED }));
@@ -300,6 +336,32 @@ function step(dtReal) {
 }
 
 // ---------- controls ----------
+for (const [k, g] of Object.entries(layers)) {
+  const cb = $("l-" + k);
+  if (cb) { g.visible = cb.checked; cb.onchange = () => { g.visible = cb.checked; }; }
+}
+for (const b of document.querySelectorAll("[data-color]")) b.onclick = () => {
+  colorMode = b.dataset.color;
+  document.querySelectorAll("[data-color]").forEach((x) => x.classList.toggle("on", x === b));
+  scan.recolor(pointColor);
+};
+function view(pos, target) {
+  $("follow").checked = false;
+  camera.position.copy(pos);
+  controls.target.copy(target);
+}
+$("v-reset").onclick = () => view(new THREE.Vector3(10, -105, 70), new THREE.Vector3(0, 0, 4));
+$("v-top").onclick = () => {
+  const c = focus ? focus.c : new THREE.Vector3(0, 0, 0), r = focus ? focus.r : 80;
+  view(new THREE.Vector3(c.x, c.y - 0.01, Math.max(8, r * 1.4)), new THREE.Vector3(c.x, c.y, 0));
+};
+$("v-below").onclick = () => {
+  if (!focus) return;
+  const c = focus.c, r = focus.r;
+  view(new THREE.Vector3(c.x + r * 0.12, c.y - r * 0.32, Math.max(0.4, r * 0.012)), new THREE.Vector3(c.x, c.y, c.z + r * 0.05));
+};
+$("jump").onclick = () => { clock = tMax; };
+$("restart").onclick = () => { clock = 0; dirtyAll = true; playing = true; $("play").textContent = "Pause"; };
 let scrubbing = false;
 $("play").onclick = () => {
   if (!playing && eof && clock >= tMax) { clock = 0; dirtyAll = true; }
@@ -342,8 +404,10 @@ function connect() {
 }
 if (!runId) stats.phase = "No run selected: start one from the upload page";
 else {
-  connect();
+  loadObject();
   fetch(`runs/${runId}`).then((r) => r.json()).then((s) => {
+    // finished runs: one plain download (faster than the stream); running ones: live stream
+    if (s.state === "done" || s.state === "failed") loadFile().then(() => { finalState = s.state; }); else connect();
     $("name").textContent = s.name || "Hangar scan";
     $("links").innerHTML = `<a href="runs/${runId}/scan.ply">PLY</a> · <a href="runs/${runId}/report">Report</a>`;
   });
@@ -354,5 +418,6 @@ renderer.setAnimationLoop((now) => {
   step(Math.min(0.1, (now - prev) / 1000));
   prev = now;
   controls.update();
+  updateCutaway();
   renderer.render(scene, camera);
 });

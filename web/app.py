@@ -203,6 +203,12 @@ def get_report(rid: str):
     return run_file(rid, "report.html", "text/html")
 
 
+@app.get("/runs/{rid}/object.stl")
+def get_object(rid: str):
+    """For the viewer only (draws the object so the scan can be seen on it)."""
+    return run_file(rid, "object.stl", "model/stl")
+
+
 @app.get("/runs/{rid}/replay.jsonl")
 def get_replay(rid: str):
     return run_file(rid, "replay.jsonl", "application/x-ndjson")

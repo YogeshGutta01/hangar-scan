@@ -45,6 +45,8 @@ def run(object_stl: Path, out: Path, run_dir: Path, seed: int = 0, verbose=True,
     from pipeline.register import refine, refine_scale
     from pipeline.trackers import choose_spots
     from pipeline.search import find_object, overview_lidar_poses
+    import shutil
+    from pipeline import stitch_basic
     from pipeline.stitch_basic import stitch
     from sim.clock import RunLog
     from sim.crane import CraneHead
@@ -56,6 +58,7 @@ def run(object_stl: Path, out: Path, run_dir: Path, seed: int = 0, verbose=True,
     sensors, robots, _ = load_config()
     cfgs = {s["id"]: s for s in sensors}
     run_dir.mkdir(parents=True, exist_ok=True)
+    stitch_basic.SPILL_DIR = run_dir / "caps"      # captures live on disk (an aircraft has thousands)
     log = RunLog(run_dir / "run_log.jsonl")
     log.event("start", object=str(object_stl), seed=seed)
     say = print if verbose else (lambda *a, **k: None)
@@ -162,11 +165,11 @@ def run(object_stl: Path, out: Path, run_dir: Path, seed: int = 0, verbose=True,
         caps = refine_scale(caps)
     say(f"poses:  {srcs}; ICP on the rest: {rstats['icp_ok']} aligned, {rstats['icp_rejected']} kept at odometry")
     phase("merge", "Merging and writing the PLY")
-    cloud = stitch(caps, hmap)
-    write_ply(cloud, out)
-    say(f"output: {len(cloud):,} points -> {out}  ({time.perf_counter() - t0:.1f} s compute)")
-    log.event("end", result="ok", points=len(cloud), sim_time_s=t_end, captures=len(caps))
-    return {"found": True, "captures": len(caps), "sim_time_s": t_end, "points": len(cloud),
+    npts = stitch(caps, hmap, out)
+    shutil.rmtree(stitch_basic.SPILL_DIR, ignore_errors=True)
+    say(f"output: {npts:,} points -> {out}  ({time.perf_counter() - t0:.1f} s compute)")
+    log.event("end", result="ok", points=npts, sim_time_s=t_end, captures=len(caps))
+    return {"found": True, "captures": len(caps), "sim_time_s": t_end, "points": npts,
             "crane_captures": stats["crane"][0], "collisions": ncol, "found_by": how,
             "tracker_posed": srcs.get("tracker", 0), "tracker_view_coverage": round(tcov, 3)}
 
