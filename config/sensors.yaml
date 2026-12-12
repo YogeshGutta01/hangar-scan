@@ -5,7 +5,7 @@
 
 sensors:
   - id: overview_lidar
-    count: 4                      # one per corner of the 12 m catwalk (was 6; cut to fit AMR sensors in the 20 budget)
+    count: 6                      # 12 m catwalk: 4 corners + middle of both long walls, hung upside down (see pipeline/search.py)
     product: Livox Mid-360
     datasheet: https://www.livoxtech.com/mid-360/specs
     type: lidar_nonrepetitive
@@ -33,11 +33,11 @@ sensors:
     capture_time_s: 0.5           # "as little as 100 ms"; 0.5 s assumed for HDR-quality capture
     noise:
       model: depth_quadratic      # sigma = sigma_at_focus * (d / focus)^2
-      sigma_at_focus_mm: 0.15
+      sigma_at_focus_mm: 0.26
       trueness_error_pct: 0.35    # systematic scale error per capture, drawn uniformly in +/- this
     max_incidence_deg: 70
     estimated: true
-    note: "Point precision is published only as a chart; sigma_at_focus_mm is an estimate. Trueness 0.35% is the M130 figure, applied here too."
+    note: "Point precision 0.26 mm for the Zivid 2+ class per the GMR sample BOM (eval/reference/gmr_sample_bom.pdf); used for both cameras. Trueness 0.35% is the M130 figure, applied here too."
 
   - id: ground_arm_cam
     count: 2
@@ -53,7 +53,7 @@ sensors:
     capture_time_s: 0.5
     noise:
       model: depth_quadratic
-      sigma_at_focus_mm: 0.15
+      sigma_at_focus_mm: 0.26
       trueness_error_pct: 0.35
     max_incidence_deg: 70
     estimated: true
@@ -100,4 +100,4 @@ sensors:
     estimated: true
     note: "D435 values from Intel's published D435 specs (verify); used for AMR obstacle detection only."
 
-# Total: 4 + 1 + 2 + 3 + 4 + 4 = 18 of 20.
+# Total: 6 + 1 + 2 + 3 + 4 + 4 = 20 of 20 (budget full).

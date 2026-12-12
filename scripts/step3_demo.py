@@ -30,8 +30,10 @@ hmap = HangarMap(ROOT / "assets/hangar.stl")
 out = ROOT / "runs" / "step3"
 cases = [(n, i + 1, False) for i, n in enumerate(OBJECTS)] + [("cavity_box", 2, True)]
 all_ok = True
+cases.append(("b787_10", 0, False))  # GMR's sample object (eval/reference)
 for name, seed, near_wall in cases:
-    stl = make(name, out / "objects", seed=seed, near_wall=near_wall)
+    stl = (ROOT / "eval/reference/b787_10.stl" if name == "b787_10"
+           else make(name, out / "objects", seed=seed, near_wall=near_wall))
     world = World(ROOT / "assets/hangar.stl", stl, cfgs, seed=seed)
     for n, T in overview_lidar_poses().items():
         world.install_fixed(n, "overview_lidar", T)

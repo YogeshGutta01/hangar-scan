@@ -21,15 +21,21 @@ FLIP = np.diag([1.0, -1.0, -1.0, 1.0])
 
 
 def overview_lidar_poses():
-    """Four Mid-360s on brackets just inside the 12 m catwalk corners, hung upside down.
+    """Six Mid-360s on brackets on the 12 m catwalk (4 corners + middle of both long walls),
+    hung upside down.
 
-    The catwalk deck spans 1.5 m in from each inner wall (x = +/-38.5..40, y = +/-34.5..36);
-    the brackets hold the lidars 0.3 m beyond the deck edge so the deck does not block the view down.
+    Why six: the Mid-360 range is 40 m (10 % reflectivity) and, hung upside down, it sees
+    -52..+7 deg, so it is blind to the floor right below it. Corners alone cannot reach the
+    hangar centre (~51 m away); mid-wall lidars alone miss objects tucked under them against
+    the wall. Corners + mid long walls see every floor point from at least two lidars.
+    The catwalk deck spans 1.5 m in from each inner wall; the brackets hold the lidars 0.3 m
+    beyond the deck edge so the deck does not block the view.
     """
+    spots = [(-38.2, -34.2), (0.0, -34.2), (38.2, -34.2), (38.2, 34.2), (0.0, 34.2), (-38.2, 34.2)]
     poses = {}
-    for i, (sx, sy) in enumerate([(-1, -1), (1, -1), (1, 1), (-1, 1)]):
+    for i, (x, y) in enumerate(spots):
         T = FLIP.copy()
-        T[:3, 3] = (sx * 38.2, sy * 34.2, 12.3)
+        T[:3, 3] = (x, y, 12.3)
         poses[f"overview_{i + 1}"] = T
     return poses
 
@@ -97,17 +103,30 @@ def detect(hmap, pts, origins, range_sigma=0.02, ang_sigma_deg=0.15, k=4.0,
     sizes = np.bincount(labels[labels >= 0])
     if sizes.max() < min_cluster:  # only scattered noise: nothing the lidars can confirm
         return new[:0], keep
-    big = int(np.argmax(sizes))
-    bmin, bmax = new[labels == big].min(0), new[labels == big].max(0)
-    chosen = np.zeros(len(new), bool)
-    for k in range(len(sizes)):
-        if sizes[k] < min_cluster:
-            continue
-        c = new[labels == k]
-        cmin, cmax = c.min(0), c.max(0)
-        gap = np.maximum(0, np.maximum(cmin - bmax, bmin - cmax))
-        if np.linalg.norm(gap) <= merge_gap_m:
-            chosen |= labels == k
+    # Merge clusters transitively: any two whose bounding boxes are within merge_gap_m join
+    # the same group (an aircraft shows up as fuselage, wings, tail, engines...). Keep the
+    # group with the most points.
+    ks = [k for k in range(len(sizes)) if sizes[k] >= min_cluster]
+    boxes = {k: (new[labels == k].min(0), new[labels == k].max(0)) for k in ks}
+    parent = {k: k for k in ks}
+
+    def find(k):
+        while parent[k] != k:
+            parent[k] = parent[parent[k]]
+            k = parent[k]
+        return k
+
+    for i, a in enumerate(ks):
+        for b in ks[i + 1:]:
+            (amin, amax), (bmin, bmax) = boxes[a], boxes[b]
+            gap = np.maximum(0, np.maximum(amin - bmax, bmin - amax))
+            if np.linalg.norm(gap) <= merge_gap_m:
+                parent[find(a)] = find(b)
+    groups = {}
+    for k in ks:
+        groups.setdefault(find(k), []).append(k)
+    best = max(groups.values(), key=lambda g: sum(sizes[k] for k in g))
+    chosen = np.isin(labels, best)
     return new[chosen], keep
 
 
