@@ -5,7 +5,7 @@
     python scripts/watch.py path/to/obj.stl   # your own STL
 
 What you see:
-  grey lines   hangar floor outline and walls near the object
+  grey         the hangar STL as a cutaway (roof, south and west walls hidden) + 10 m floor grid
   red points   what the 4 overview lidars found (search, first 10 s)
   orange box   the ground unit (MiR600 + lift + arm), moving station to station
   blue pyramid the Zivid camera and its field of view at each capture
@@ -30,6 +30,7 @@ from pipeline.execute import scan_with_ground_unit  # noqa: E402
 from pipeline.map import HangarMap  # noqa: E402
 from pipeline.plan_basic import shell_views  # noqa: E402
 from pipeline.search import find_object, overview_lidar_poses  # noqa: E402
+from scripts.viz_hangar import hangar_cutaway  # noqa: E402
 from sim.poses import transform  # noqa: E402
 from sim.robots import GroundUnit  # noqa: E402
 from sim.world import World  # noqa: E402
@@ -71,6 +72,8 @@ lines = [(i, i + 1) for i in range(0, len(pts), 2)]
 grid = o3d.geometry.LineSet(o3d.utility.Vector3dVector(pts), o3d.utility.Vector2iVector(lines))
 grid.paint_uniform_color((0.35, 0.37, 0.4))
 vis.add_geometry(grid)
+opt.mesh_show_back_face = True
+vis.add_geometry(hangar_cutaway())  # the real hangar STL: catwalks, crane runways, crane
 
 found = o3d.geometry.PointCloud(o3d.utility.Vector3dVector(model.points))
 found.paint_uniform_color((1.0, 0.25, 0.2))
