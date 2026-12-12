@@ -10,3 +10,4 @@ plyfile
 rtree
 python-fcl
 manifold3d
+reportlab

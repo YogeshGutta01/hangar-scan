@@ -1,0 +1,35 @@
+group,item,make_model,qty,unit,unit_low,unit_high,basis,source,notes
+OVERVIEW SENSING,Overview lidar,Livox Mid-360,6,1450,1200,1750,listing,ebay.com/itm/396765635864,"Six units hang upside down from the 12 m catwalk: four corners and the middle of each long wall. They search the floor for the object and build the coarse model. In simulation, four corners left the hangar centre out of range, so six are needed."
+OVERVIEW SENSING,Catwalk clamp and bracket,Fabricated aluminium,6,150,100,250,estimate,in-house,
+OVERVIEW SENSING,Lidar power and Ethernet run,PoE splitters + Cat6A,1,800,500,1200,estimate,in-house,
+CRANE SENSOR HEAD,Area 3D camera (crane),Zivid 2+ L110,1,13909,11127,16691,list (EUR 12500),GMR sample BOM / stemmer-imaging,"Justification: covers the top surfaces that the ground units cannot reach. 0.26 mm noise at focus. Same price class as the M130 (EUR 12,500, USD at 1.1127)."
+CRANE SENSOR HEAD,Camera cable set,Zivid,1,323,323,323,list,GMR sample BOM,
+CRANE SENSOR HEAD,Sensor head frame,Fabricated,1,6000,4000,9000,estimate,GMR sample BOM,
+CRANE SENSOR HEAD,Hoist reeving kit,Crane OEM,1,12000,8000,18000,estimate,GMR sample BOM,
+CRANE SENSOR HEAD,Hoist encoder,Crane OEM,1,900,600,1200,estimate,GMR sample BOM,
+CRANE SENSOR HEAD,Load test,Third party,1,4000,3000,6000,estimate,GMR sample BOM,
+CRANE SENSOR HEAD,Sensor head battery,LiFePO4 pack,1,450,350,600,estimate,GMR sample BOM,
+CRANE SENSOR HEAD,Wireless bridge (crane),Moxa AWK-1137C,1,663,663,663,list,GMR sample BOM,
+GROUND UNITS (x2),Mobile platform,MiR600,2,60000,50000,75000,quote required,mobile-industrial-robots.com,"Justification: 600 kg payload carries the lift, arm and battery. It ships with two SICK microScan3 safety lidars and two RealSense D435 cameras, so no extra safety sensors are bought. 8.3 h runtime covers a full scan."
+GROUND UNITS (x2),Safety lidar,SICK microScan3 (built into MiR600),4,0,0,0,included,MiR600 datasheet,"Counted toward the 20-sensor limit. Stand-alone price $5,579 (DigiKey) for reference."
+GROUND UNITS (x2),Obstacle depth camera,Intel RealSense D435 (built into MiR600),4,0,0,0,included,MiR600 datasheet,Counted toward the 20-sensor limit.
+GROUND UNITS (x2),Lift column,TBD in Step 6,2,12000,8000,20000,estimate,product to be chosen,"Raises the arm base. Simulation shows 77% of the 787 surface is 2.6 to 8 m up, so the final lift or a longer-reach arm is chosen in Step 6."
+GROUND UNITS (x2),Collaborative arm,FANUC CRX-20iA/L,2,62615,55000,62615,list,vention.com (part 2154),"Justification: 1.418 m reach, 20 kg payload, collaborative, so it can work near people in the hangar without fencing. May change to a longer-reach arm in Step 6."
+GROUND UNITS (x2),Dual check safety,FANUC DCS option,2,4000,3000,5000,estimate,GMR sample BOM,
+GROUND UNITS (x2),Area 3D camera (arm),Zivid 2+ M130,2,13909,11127,16691,list (EUR 12500),GMR sample BOM / stemmer-imaging,"Justification: 0.26 mm noise at 1 m standoff. The 3 mm coverage score needs sub-millimetre point noise, which low-cost depth cameras (2 to 10 mm at 1 m) cannot give."
+GROUND UNITS (x2),On-arm camera mount,Zivid,2,445,445,445,list,GMR sample BOM,
+GROUND UNITS (x2),Camera cable set,Zivid,2,323,323,323,list,GMR sample BOM,
+GROUND UNITS (x2),Deck adapter plate,Fabricated steel,2,3000,2000,4500,estimate,in-house,
+GROUND UNITS (x2),Wireless bridge (AMR),Moxa AWK-1137C,2,663,663,663,list,GMR sample BOM,
+GROUND UNITS (x2),Charging station,MiR charge station,1,8000,6000,10000,quote required,mobile-industrial-robots.com,
+METROLOGY,Laser tracker,Leica Absolute Tracker AT960-MR,3,150000,110000,200000,quote required,hexagon.com,"Justification: the rules forbid ground-truth poses. Three trackers give each camera a 6-DoF pose to 15 um + 6 um/m out to 30 m, so scans stitch to well under 1 mm without relying on the object's shape. Odometry alone drifts 15 mm. Renting (about 1 to 2% of price per week) is the cheaper route for a one-off scan."
+METROLOGY,6-DoF probe target,Leica T-Mac,3,70000,50000,90000,quote required,hexagon.com,One per moving head (crane + 2 arms). Product page: hexagon.com/products/leica-t-mac.
+METROLOGY,Tracker stand,Leica heavy-duty stand,3,2500,1800,3500,estimate,hexagon.com,
+COMPUTE AND NETWORK,Edge computer,Neousys Nuvo-9160GC,1,1750,1750,1750,list,GMR sample BOM,
+COMPUTE AND NETWORK,GPU,NVIDIA RTX 2000 Ada,1,708,708,708,list,GMR sample BOM,
+COMPUTE AND NETWORK,Memory and 10GbE NIC,Various,1,900,900,900,list,GMR sample BOM,
+COMPUTE AND NETWORK,10GbE switch,Managed switch,1,1200,1200,1200,list,GMR sample BOM,
+COMPUTE AND NETWORK,Wireless access point,Industrial AP,2,1000,800,1200,estimate,GMR sample BOM,
+SAFETY AND CALIBRATION,Wireless e-stop,Industrial wireless e-stop,1,1500,1200,2000,estimate,GMR sample BOM,
+SAFETY AND CALIBRATION,Hard-wired e-stop,Mushroom e-stop,4,150,100,200,list,GMR sample BOM,
+SAFETY AND CALIBRATION,Hand-eye calibration board,Zivid calibration board,3,412,412,412,list,GMR sample BOM,
