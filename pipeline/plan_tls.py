@@ -62,6 +62,7 @@ class StationPlanner:
         self.obstacles = np.vstack([occ, unk]) if len(unk) else occ
         self.targets = _thin(self.obstacles, target_cell)
         self.scan_pts = None          # phase 2: registered scanner points (10 cm thinned)
+        self.reach = None             # optional (grid, mask): floor spots must be drivable to
         self._build()
 
     def _build(self):
@@ -139,6 +140,11 @@ class StationPlanner:
         z_lo, z_hi = self.unit.scanner_z_range
         for x in np.arange(lo[0], hi[0] + 1e-6, step):
             for y in np.arange(lo[1], hi[1] + 1e-6, step):
+                if self.reach is not None:
+                    g, m = self.reach
+                    i, j = g.ij((x, y))
+                    if not m[max(i - 1, 0):i + 2, max(j - 1, 0):j + 2].any():
+                        continue
                 if self.floor_ok((x, y), z_lo + 0.13):
                     out.append(("floor", np.array([x, y, z_lo]), 0.0))
                     if self.floor_ok((x, y), z_hi + 0.13):
@@ -197,15 +203,30 @@ class StationPlanner:
         seen = np.zeros(len(self.targets), bool)
         chosen = []
         lift_s = self.unit.stroke / self.unit.lift_speed
+        cost = np.array([self.unit.scan_times[res] + (2 * lift_s if e > 0 else 0) + (60 if k == "crane" else 30)
+                         for k, _, e, res in cands])
+        is_crane = np.array([k == "crane" for k, *_ in cands])
+        # Balance the work: two ground units share the floor stations, one crane head does
+        # its own. A station costs more the further its agent is ahead of the other.
+        load = {"floor": 0.0, "crane": 0.0}
+        n_agents = {"floor": 2.0, "crane": 1.0}
         while True:
             gains = np.array([(~seen[v]).sum() for v in vis], float)
-            cost = np.array([self.unit.scan_times[res] + (2 * lift_s if e > 0 else 0) + (60 if k == "crane" else 20)
-                             for k, _, e, res in cands])
-            j = int(np.argmax(gains / cost))
+            if gains.max() < min_gain * len(self.targets):
+                break
+            per = {k: load[k] / n_agents[k] for k in load}
+            if self.crane is None or only == "floor":
+                pen = np.ones(len(cands))
+            else:
+                ahead_c = max(0.0, per["crane"] - per["floor"])
+                ahead_f = max(0.0, per["floor"] - per["crane"])
+                pen = np.where(is_crane, 1 + ahead_c / 300.0, 1 + ahead_f / 300.0)
+            j = int(np.argmax(gains / (cost * pen)))
             if gains[j] < min_gain * len(self.targets):
                 break
             seen[vis[j]] = True
             chosen.append(cands[j])
+            load["crane" if is_crane[j] else "floor"] += cost[j]
         coverable = np.zeros(len(self.targets), bool)
         for v in vis:
             coverable[v] = True

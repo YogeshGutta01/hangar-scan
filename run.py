@@ -120,6 +120,8 @@ def run(object_stl: Path, out: Path, run_dir: Path, seed: int = 0, verbose=True,
     roi[0][2] = max(roi[0][2], 0.0)
     use_crane = model.aabb_max[2] > units[0].scanner_z_range[1] - 0.3   # ground scanners can't see the top
     planner = StationPlanner(model, hmap, units[0], crane if use_crane else None)
+    grid = FloorGrid(hmap, planner.obstacles, units[0], known=planner.column_known)
+    planner.reach = (grid, grid.reachable([u.base_xy for u in units]))
     stations, pinfo = planner.plan()
     floor = [s for s in stations if s[0] == "floor"]
     crane_st = [s for s in stations if s[0] == "crane"]
@@ -136,7 +138,6 @@ def run(object_stl: Path, out: Path, run_dir: Path, seed: int = 0, verbose=True,
         hooks["on_plan"](1, [(u.name, p, r) for u, st in zip(units, (fa, fb)) for _, p, _, r in st] +
                          [("crane", p, r) for _, p, _, r in crane_st])
     phase("scan", "Scanning: two ground units + crane head (Leica RTC360)")
-    grid = FloorGrid(hmap, planner.obstacles, units[0], known=planner.column_known)
     caps, stats = [], {}
     hook = hooks.get("on_ground")
     for u, st in zip(units, (fa, fb)):
@@ -151,10 +152,12 @@ def run(object_stl: Path, out: Path, run_dir: Path, seed: int = 0, verbose=True,
     ground_caps, rs1 = register_to_hangar(caps, hmap, roi)
     seen = _roi_points(ground_caps, roi)
     left = planner.update(seen)
+    g_reach = FloorGrid(hmap, planner.obstacles, units[0], known=planner.column_known)
+    planner.reach = (g_reach, g_reach.reachable([u.base_xy for u in units]))
     st2, pinfo2 = planner.plan(only="floor")
     if st2:
         fa2, fb2 = split_floor(st2, [units[0].base_xy, units[1].base_xy])
-        grid2 = FloorGrid(hmap, planner.obstacles, units[0], known=planner.column_known)
+        grid2 = g_reach
         say(f"plan 2: {len(st2)} more floor stations for the {left} targets still unscanned")
         if hooks.get("on_plan"):
             hooks["on_plan"](2, [(u.name, p, r) for u, st in zip(units, (fa2, fb2)) for _, p, _, r in st])

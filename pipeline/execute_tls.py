@@ -34,6 +34,25 @@ class FloorGrid:
                     blocked[k] = True
         self.blocked = blocked.reshape(self.shape)
 
+    def reachable(self, starts):
+        """Cells reachable (8-connected, unblocked) from any of the start xy positions."""
+        from collections import deque
+        seen = np.zeros(self.shape, bool)
+        q = deque()
+        for xy in starts:
+            c = self.ij(xy)
+            seen[c] = True
+            q.append(c)
+        while q:
+            c = q.popleft()
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    n = (c[0] + dx, c[1] + dy)
+                    if 0 <= n[0] < self.shape[0] and 0 <= n[1] < self.shape[1] and not seen[n] and not self.blocked[n]:
+                        seen[n] = True
+                        q.append(n)
+        return seen
+
     def ij(self, xy):
         return tuple(np.clip(np.floor((np.asarray(xy) - self.lo) / self.cell).astype(int), 0, np.array(self.shape) - 1))
 
