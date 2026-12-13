@@ -16,6 +16,7 @@ sensors:
     angular_noise_deg_1sigma: 0.15
     point_rate_hz: 200000
     frame_rate_hz: 10
+    resolution: "No fixed angular grid: non-repetitive scan pattern, 200,000 points/s (20,000 points per 10 Hz frame); density grows with integration time"
     power_w: 6.5
     estimated: false
 
