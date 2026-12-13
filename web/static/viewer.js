@@ -239,6 +239,28 @@ function makeFov(upsideDown) {
   return m;
 }
 
+function makeMid360() {
+  // Livox Mid-360: 65 x 65 x 60 mm, 265 g. Square base, round window head. Origin = optical centre.
+  const g = new THREE.Group();
+  const base = rounded(0.065, 0.065, 0.03, 0.008, MAT.dark); base.position.z = -0.015; g.add(base);
+  const win = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.032, 0.03, 32), MAT.glass);
+  win.rotation.x = Math.PI / 2; win.position.z = 0.015; g.add(win);
+  return g;
+}
+// Six overview lidars hang upside down from the 12 m catwalk (pipeline/search.py, overview_lidar_poses)
+const OVERVIEW = [[-38.2, -34.2], [0, -34.2], [38.2, -34.2], [38.2, 34.2], [0, 34.2], [-38.2, 34.2]];
+const overviewFov = [];
+for (const [x, y] of OVERVIEW) {
+  const m = makeMid360(); m.rotation.x = Math.PI; m.position.set(x, y, 12.3); m.scale.setScalar(6);   // drawn 6x so it is visible at hangar scale
+  const bracket = rounded(0.5, 0.5, 0.05, 0.05, MAT.alu); bracket.position.set(x, y, 12.55);
+  layers.robots.add(m, bracket);
+  // FOV 360 x 59 deg: -7 to +52 deg about the sensor's horizon; upside down that is 7 deg up to 52 deg down
+  const geo = new THREE.SphereGeometry(1, 48, 6, 0, 2 * Math.PI, (38 / 180) * Math.PI, (59 / 180) * Math.PI);
+  geo.rotateX(Math.PI / 2); geo.rotateX(Math.PI);
+  const f = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xf2c200, wireframe: true, transparent: true, opacity: 0.08 }));
+  f.position.set(x, y, 12.3); f.scale.setScalar(40); f.visible = false; scene.add(f); overviewFov.push(f);
+}
+
 const agents = {};
 function agent(name) {
   if (agents[name]) return agents[name];
@@ -418,6 +440,7 @@ function step(dtReal) {
       a.body.userData.set(ext);
     }
     a.fov.visible = scanning && $("l-robots").checked;
+    for (const f of overviewFov) f.visible = $("l-ovfov").checked;
     if (scanning) {
       const r = (nx.res || 6) === 3 ? 18 : 9;
       a.fov.scale.setScalar(r);
