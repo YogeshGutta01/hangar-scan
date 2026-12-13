@@ -618,4 +618,11 @@ window.hangarViewer = {
     if (cam) camera.position.set(...cam);
     if (target) controls.target.set(...target);
   },
+  // video recording (scripts/record_video.js): stop the live loop, then render one frame at t
+  stop() { renderer.setAnimationLoop(null); },
+  frame(t, cam, target) {
+    this.goto(t, cam, target);
+    step(0); controls.update(); updateCutaway(); renderer.render(scene, camera);
+    return { clock, events: events.length, eof, tMax, caption: $("caption")?.textContent || "" };
+  },
 };
