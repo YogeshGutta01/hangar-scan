@@ -114,7 +114,7 @@ class StationPlanner:
         return bool((z > top + margin).sum() >= 20)
 
     # -- safety (planner side: only sensed geometry) -------------------------------------
-    def floor_ok(self, xy, top, margin=0.5):
+    def floor_ok(self, xy, top, margin=0.5, vmargin=0.3):
         """The unit's footprint, column and scanner up to `top` clear everything sensed
         (occupied + unknown near occupied) by `margin`, and the hangar structure."""
         u = self.unit
@@ -123,10 +123,10 @@ class StationPlanner:
             near = self.tree3.query_ball_point([xy[0], xy[1], top / 2], r=np.hypot(r, top / 2 + margin))
             if near:
                 p = self.obstacles[near]
-                hit = (np.hypot(p[:, 0] - xy[0], p[:, 1] - xy[1]) < r) & (p[:, 2] < top + margin)
+                hit = (np.hypot(p[:, 0] - xy[0], p[:, 1] - xy[1]) < r) & (p[:, 2] < top + vmargin)
                 if hit.any():
                     return False
-        if not self.column_known(xy, top, margin):
+        if not self.column_known(xy, top, vmargin):
             return False
         probe = np.array([[xy[0] + dx, xy[1] + dy, z] for dx in (-r, 0, r) for dy in (-r, 0, r)
                           for z in (0.3, top / 2, top)])
@@ -189,7 +189,7 @@ class StationPlanner:
         t = self.scene.cast_rays(o3d.core.Tensor(rays))["t_hit"].numpy()
         return idx[t >= L[idx] - self.occluder_cell * 0.9]
 
-    def plan(self, min_gain=0.003, only=None):
+    def plan(self, min_gain=0.003, only=None, budget_s=None):
         base = self.floor_candidates() + ([] if only == "floor" else self.crane_candidates())
         if not base or len(self.targets) == 0:
             return [], {"targets": len(self.targets), "candidates": 0, "seen": 0.0, "coverable": 0.0}
@@ -223,6 +223,8 @@ class StationPlanner:
                 pen = np.where(is_crane, 1 + ahead_c / 300.0, 1 + ahead_f / 300.0)
             j = int(np.argmax(gains / (cost * pen)))
             if gains[j] < min_gain * len(self.targets):
+                break
+            if budget_s is not None and sum(load.values()) + cost[j] > budget_s:
                 break
             seen[vis[j]] = True
             chosen.append(cands[j])

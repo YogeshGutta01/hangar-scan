@@ -120,7 +120,7 @@ def run(object_stl: Path, out: Path, run_dir: Path, seed: int = 0, verbose=True,
     roi[0][2] = max(roi[0][2], 0.0)
     use_crane = model.aabb_max[2] > units[0].scanner_z_range[1] - 0.3   # ground scanners can't see the top
     planner = StationPlanner(model, hmap, units[0], crane if use_crane else None)
-    grid = FloorGrid(hmap, planner.obstacles, units[0], known=planner.column_known)
+    grid = FloorGrid(hmap, planner.obstacles, units[0], known=lambda xy, top: planner.column_known(xy, top, 0.3))
     planner.reach = (grid, grid.reachable([u.base_xy for u in units]))
     stations, pinfo = planner.plan()
     floor = [s for s in stations if s[0] == "floor"]
@@ -152,9 +152,10 @@ def run(object_stl: Path, out: Path, run_dir: Path, seed: int = 0, verbose=True,
     ground_caps, rs1 = register_to_hangar(caps, hmap, roi)
     seen = _roi_points(ground_caps, roi)
     left = planner.update(seen)
-    g_reach = FloorGrid(hmap, planner.obstacles, units[0], known=planner.column_known)
+    g_reach = FloorGrid(hmap, planner.obstacles, units[0], known=lambda xy, top: planner.column_known(xy, top, 0.3))
     planner.reach = (g_reach, g_reach.reachable([u.base_xy for u in units]))
-    st2, pinfo2 = planner.plan(only="floor")
+    # round 2 gets at most ~6 min of extra work per ground unit (time is scored too)
+    st2, pinfo2 = planner.plan(only="floor", budget_s=2 * 360.0)
     if st2:
         fa2, fb2 = split_floor(st2, [units[0].base_xy, units[1].base_xy])
         grid2 = g_reach
