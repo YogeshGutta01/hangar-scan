@@ -90,7 +90,6 @@ class CraneHead:
         true[:3, :3] = E @ cmd[:3, :3]
         true[:3, 3] += (self.rng.normal(0, sxy), self.rng.normal(0, sxy), self.rng.normal(0, sz))
         pts = self.world.capture_mobile(self.scanner, true, roi=roi, keep_range=KEEP_RANGE[res], resolution_mm=res)
-        self.world.truth_poses.append(true)   # simulator-side, for eval only
         self.agent.spend(self.scan_times[res], "scan", n=len(pts), res_mm=res)
         self.scans += 1
         return pts, cmd

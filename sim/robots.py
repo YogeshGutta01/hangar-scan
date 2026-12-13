@@ -181,7 +181,6 @@ class GroundUnit:
         true_T = self.scanner_T(self.true_base, self.lift_ext)
         est_T = self.scanner_T(self._base_T(self.base_xy, self.base_yaw, z=0.0), self.lift_ext)
         pts = self.world.capture_mobile(self.scanner, true_T, roi=roi, keep_range=KEEP_RANGE[res], resolution_mm=res)
-        self.world.truth_poses.append(true_T)   # simulator-side, for eval only
         self.agent.spend(self.scan_times[res], "scan", n=len(pts), res_mm=res)
         self.scans += 1
         self.set_lift(0.0)                 # lower before driving (tip-over margin)

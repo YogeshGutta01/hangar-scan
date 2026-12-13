@@ -188,10 +188,6 @@ def run(object_stl: Path, out: Path, run_dir: Path, seed: int = 0, verbose=True,
         f"{units[1].agent.t / 60:.1f}, crane {crane.agent.t / 60:.1f}); collisions {ncol}")
 
     phase("register", "Registering scans to the hangar and to each other (ICP)")
-    if os.environ.get("HANGAR_DUMP_CAPS"):
-        import pickle
-        with open(os.environ["HANGAR_DUMP_CAPS"], "wb") as f:
-            pickle.dump(([(np.asarray(p), T, s) for p, T, s in caps], roi, world.truth_poses), f)
     n1 = len(ground_caps)                          # phase-1 ground scans are already aligned
     rest, rstats = register_to_hangar(caps[n1:], hmap, roi)
     caps = ground_caps + rest

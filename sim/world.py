@@ -26,7 +26,6 @@ class World:
         self._rng = np.random.default_rng(seed)
         self._scene = TruthScene(hangar_stl, object_stl)  # private: pipeline must not touch
         self.sensor_cfgs = sensor_cfgs
-        self.truth_poses = []      # true scanner poses, for debugging/eval only
         self._sensors: dict[str, object] = {}
         self._true_pose: dict[str, np.ndarray] = {}
         self.calibrated_pose: dict[str, np.ndarray] = {}
