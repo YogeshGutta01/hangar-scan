@@ -150,7 +150,8 @@ def scan_floor(unit, stations, grid, roi, on_capture=None, on_move=None):
         pts, est_T = r
         caps.append((compact(pts), est_T, "odometry"))
         if on_capture is not None:
-            on_capture(_hook_points(pts, est_T, roi), est_T, unit.base_xy, unit.base_yaw, unit.agent.t, res=res)
+            on_capture(_hook_points(pts, est_T, roi), est_T, unit.base_xy, unit.base_yaw, unit.agent.t, res=res,
+                       ext=float(ext), dur=unit.scan_times[res], lift_s=float(ext) / unit.lift_speed)
     return caps, skipped
 
 
@@ -163,5 +164,5 @@ def scan_crane(crane, stations, travel_z, roi, on_capture=None):
         pts, est_T = crane.scan(roi=roi, res=res)
         caps.append((compact(pts), est_T, "crane_encoders"))
         if on_capture is not None:
-            on_capture(_hook_points(pts, est_T, roi), est_T, p, crane.agent.t, res=res)
+            on_capture(_hook_points(pts, est_T, roi), est_T, p, crane.agent.t, res=res, dur=crane.scan_times[res])
     return caps, skipped

@@ -152,15 +152,101 @@ function setFrustum(f, cam, len) {
   for (let i = 0; i < 4; i++) s.push(o, c[i], c[i], c[(i + 1) % 4]);
   setLine(f, s);
 }
+// ---------- product models (rule 16) ----------
+// MiR600: manufacturer-derived mesh (models/mir600.stl, see scripts/build_models.py).
+// Ewellix LIFTKIT-0S-601 and Leica RTC360: no public CAD, built here from datasheet dimensions.
+const MAT = {
+  mir: new THREE.MeshLambertMaterial({ color: 0xd9dde2 }), mirTrim: new THREE.MeshLambertMaterial({ color: ORANGE }),
+  alu: new THREE.MeshLambertMaterial({ color: 0xb8bec6 }), dark: new THREE.MeshLambertMaterial({ color: 0x2b2f35 }),
+  leica: new THREE.MeshLambertMaterial({ color: 0xc9312f }), glass: new THREE.MeshLambertMaterial({ color: 0x111418 }),
+};
+let mirGeom = null;
+const mirWaiting = [];
+new STLLoader().load("models/mir600.stl", (g) => { g.computeVertexNormals(); mirGeom = g; mirWaiting.splice(0).forEach((f) => f(g)); });
+function withMir(f) { if (mirGeom) f(mirGeom); else mirWaiting.push(f); }
+function rounded(w, d, h, r, mat) {           // rounded-corner slab (extruded outline), centred, z up
+  const s = new THREE.Shape(), x = w / 2 - r, y = d / 2 - r;
+  s.moveTo(-x, -d / 2); s.lineTo(x, -d / 2); s.absarc(x, -y, r, -Math.PI / 2, 0); s.lineTo(w / 2, y);
+  s.absarc(x, y, r, 0, Math.PI / 2); s.lineTo(-x, d / 2); s.absarc(-x, y, r, Math.PI / 2, Math.PI);
+  s.lineTo(-w / 2, -y); s.absarc(-x, -y, r, Math.PI, 1.5 * Math.PI);
+  const g = new THREE.ExtrudeGeometry(s, { depth: h, bevelEnabled: false, curveSegments: 6 });
+  g.translate(0, 0, -h / 2);
+  return new THREE.Mesh(g, mat);
+}
+function makeRTC360() {
+  // Leica RTC360: 120 x 240 x 230 mm (L x W x H), 5.35 kg. Base, rotating yoke body with
+  // two side arms, the mirror drum between them, carry handle on top. Origin = optical centre.
+  const g = new THREE.Group();
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.075, 0.03, 32), MAT.dark);
+  base.rotation.x = Math.PI / 2; base.position.z = -0.115; g.add(base);
+  const head = new THREE.Group(); g.add(head); g.userData.head = head;     // spins about z while scanning
+  const body = rounded(0.12, 0.24, 0.09, 0.02, MAT.leica); body.position.z = -0.055; head.add(body);
+  for (const sgn of [-1, 1]) {
+    const arm = rounded(0.11, 0.045, 0.16, 0.015, MAT.leica); arm.position.set(0, sgn * 0.0975, 0.06); head.add(arm);
+  }
+  const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.15, 32), MAT.glass);
+  drum.position.z = 0.0; head.add(drum);                                      // mirror axis along y
+  const handle = new THREE.Mesh(new THREE.TorusGeometry(0.1, 0.012, 8, 24, Math.PI), MAT.dark);
+  handle.rotation.x = Math.PI / 2; handle.position.z = 0.115; head.add(handle);
+  return g;
+}
+function makeLiftKit() {
+  // Ewellix LIFTKIT-0S-601 (3-stage telescopic column): retracted 0.975 m, stroke 1.4 m.
+  // Outer profile ~ 0.165 x 0.135 m, inner stages step down; set(ext) moves the stages.
+  const g = new THREE.Group();
+  const stages = [[0.165, 0.135], [0.145, 0.115], [0.125, 0.095]].map(([w, d], i) => {
+    const m = rounded(w, d, 0.92, 0.012, i ? MAT.alu : MAT.dark); g.add(m); return m;
+  });
+  const top = rounded(0.2, 0.2, 0.02, 0.01, MAT.dark); g.add(top);
+  g.userData.set = (ext) => {                 // z = 0 at the deck
+    stages[0].position.z = 0.46;
+    stages[1].position.z = 0.46 + 0.015 + ext / 2;
+    stages[2].position.z = 0.46 + 0.03 + ext;
+    top.position.z = 0.975 + ext;
+    return 0.975 + ext;
+  };
+  g.userData.set(0);
+  return g;
+}
+function makeGroundUnit() {
+  const g = new THREE.Group();
+  withMir((geom) => { const m = new THREE.Mesh(geom, MAT.mir); g.add(m); });
+  const stripe = rounded(1.352, 0.912, 0.03, 0.08, MAT.mirTrim); stripe.position.z = 0.08; g.add(stripe);
+  const lift = makeLiftKit(); lift.position.z = 0.322; g.add(lift);
+  const sc = makeRTC360(); g.add(sc);
+  g.userData = { lift, sc, set(ext) { sc.position.z = 0.322 + lift.userData.set(ext) + 0.135; } };
+  g.userData.set(0);
+  return g;
+}
+function makeCraneHead() {
+  // Head under the crane trolley: hoist block, cross plate, RTC360 hung upside down
+  // (optical centre at the event position; its 60 deg blind cone points up at the roof).
+  const g = new THREE.Group();
+  const block = rounded(0.5, 0.36, 0.3, 0.04, new THREE.MeshLambertMaterial({ color: 0xf2c200 })); block.position.z = 0.55; g.add(block);
+  const plate = rounded(0.6, 0.6, 0.03, 0.05, MAT.dark); plate.position.z = 0.27; g.add(plate);
+  const sc = makeRTC360(); sc.rotation.x = Math.PI; g.add(sc);
+  g.userData = { sc };
+  return g;
+}
+function makeFov(upsideDown) {
+  // RTC360 field of view: 360 deg x 300 deg, i.e. everything except a 60 deg cone (blind
+  // under the instrument). Drawn as a wire sphere sector, radius = the setting's useful range.
+  const geo = new THREE.SphereGeometry(1, 36, 18, 0, 2 * Math.PI, 0, (150 / 180) * Math.PI);
+  geo.rotateX(Math.PI / 2);                   // sphere pole from +y to +z
+  if (upsideDown) geo.rotateX(Math.PI);
+  const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: GREEN, wireframe: true, transparent: true, opacity: 0.07 }));
+  m.visible = false; scene.add(m);
+  return m;
+}
+
 const agents = {};
 function agent(name) {
   if (agents[name]) return agents[name];
   const crane = name === "crane";
   const color = crane ? BLUE : ORANGE;
-  const body = new THREE.Mesh(crane ? new THREE.BoxGeometry(0.8, 0.8, 0.5) : new THREE.BoxGeometry(1.35, 0.91, 0.32),
-    new THREE.MeshLambertMaterial({ color }));
+  const body = crane ? makeCraneHead() : makeGroundUnit();
   layers.robots.add(body);
-  const a = { name, crane, body, track: [], dirty: false, path: line(color, 4096, { opacity: 0.5, layer: layers.paths }), arm: line(0xf2c200), fr: frustum(crane ? 0x6fa0ff : GREEN),
+  const a = { name, crane, body, track: [], caps: [], fov: makeFov(crane), dirty: false, path: line(color, 4096, { opacity: 0.5, layer: layers.paths }), arm: line(0xf2c200), fr: frustum(crane ? 0x6fa0ff : GREEN),
     cable: crane ? line(0x888888) : null, bridge: crane ? line(0x555f6a) : null, lastCap: null };
   const s = START[name] || [0, 0, 0];
   a.track.push(crane ? { t: 0, x: s[0], y: s[1], z: s[2] } : { t: 0, x: s[0], y: s[1], yaw: s[2] });
@@ -191,6 +277,7 @@ let ai = 0;                    // events[0..ai) are applied
 let clock = 0, playing = true, eof = false, tMax = 0, dirtyAll = false, result = null, finalState = null;
 const stats = { captures: 0, collisions: 0, phase: "Connecting…", planned: 0, caption: "" };
 const ORDER = { phase: 0, found: 1, plan: 2, trackers: 2, patrol: 3, capture: 3, collision: 4, result: 5 };
+const D_LABEL = (c) => `${Math.round(c.dur || 60)} s`;
 const NAMES = { ground_1: "Ground unit 1", ground_2: "Ground unit 2", crane: "Crane head" };
 const stationGroup = new THREE.Group(); scene.add(stationGroup);
 const stationMarks = [];
@@ -208,8 +295,11 @@ function ingest(lines) {
     if (e.e === "patrol" || e.e === "capture") {
       const a = agent(e.agent);
       if (e.e === "patrol") a.track.push({ t: e.t, x: e.xy[0], y: e.xy[1], yaw: e.yaw });
-      else if (a.crane) a.track.push({ t: e.t, x: e.base[0], y: e.base[1], z: e.base[2], cap: e });
-      else a.track.push({ t: e.t, x: e.base[0], y: e.base[1], yaw: e.base[2], cap: e });
+      else if (a.crane) {
+        a.track.push({ t: e.t - (e.dur || 0), x: e.base[0], y: e.base[1], z: e.base[2] });   // arrived, scanning
+        a.track.push({ t: e.t, x: e.base[0], y: e.base[1], z: e.base[2], cap: e });
+      } else a.track.push({ t: e.t, x: e.base[0], y: e.base[1], yaw: e.base[2], cap: e });
+      if (e.e === "capture") { a.caps.push(e); a.caps.sort((p, q) => p.t - q.t); }
       a.dirty = true;
     }
   }
@@ -306,13 +396,33 @@ function step(dtReal) {
 
   for (const a of Object.values(agents)) {
     const p = poseAt(a, clock);
+    // the scan in progress (or the lift moving for it), from the capture's own timing
+    const nx = a.caps.find((c) => c.t >= clock);
+    let ext = 0, scanning = false;
+    if (nx) {
+      const L = nx.lift_s || 0, D = nx.dur || 60, e = nx.ext || 0;
+      const t3 = nx.t, t2 = t3 - L, t1 = t2 - D, t0 = t1 - L;   // raise, scan, lower
+      if (clock >= t0 && clock < t1) ext = L ? e * (clock - t0) / L : e;
+      else if (clock >= t1 && clock < t2) { ext = e; scanning = true; }
+      else if (clock >= t2 && clock < t3) ext = L ? e * (t3 - clock) / L : 0;
+    }
+    const sc = a.body.userData.sc;
+    if (sc && sc.userData.head) sc.userData.head.rotation.z = scanning ? clock * 0.5 : 0;   // 360 deg sweep
     if (a.crane) {
-      a.body.position.set(p.x, p.y, p.z + 0.25);
-      setLine(a.cable, [[p.x, p.y, p.z + 0.5], [p.x, p.y, 20]]);
+      a.body.position.set(p.x, p.y, p.z);
+      setLine(a.cable, [[p.x, p.y, p.z + 0.7], [p.x, p.y, 20]]);
       setLine(a.bridge, [[p.x, -36, 20], [p.x, 36, 20]]);
     } else {
-      a.body.position.set(p.x, p.y, 0.2);
+      a.body.position.set(p.x, p.y, 0);
       a.body.rotation.z = p.yaw;
+      a.body.userData.set(ext);
+    }
+    a.fov.visible = scanning && $("l-robots").checked;
+    if (scanning) {
+      const r = (nx.res || 6) === 3 ? 18 : 9;
+      a.fov.scale.setScalar(r);
+      const w = new THREE.Vector3(); sc.getWorldPosition(w); a.fov.position.copy(w);
+      stats.caption = `${NAMES[a.name]} scanning: Leica RTC360, ${nx.res || 6} mm @ 10 m setting, ${D_LABEL(nx)}${a.crane ? "" : `, lift column up ${(nx.ext || 0).toFixed(2)} m`}`;
     }
     // path so far
     const pts = a.track.slice(0, p.i + 1).map((q) => [q.x, q.y, a.crane ? q.z + 0.25 : 0.05]);
@@ -321,12 +431,7 @@ function step(dtReal) {
     // arm and camera at the most recent capture, while the unit is still there
     const c = a.lastCap;
     const near = c && clock - c.t < 6 && Math.hypot(p.x - c.base[0], p.y - c.base[1]) < 0.05;
-    a.arm.visible = a.fr.visible = !!near;
-    if (near) {
-      if (!a.crane) setLine(a.arm, [[p.x, p.y, 1.0], [c.cam[3], c.cam[7], c.cam[11]]]);
-      else a.arm.visible = false;
-      setFrustum(a.fr, c.cam, a.crane ? 1.6 : 0.9);
-    }
+    a.arm.visible = a.fr.visible = false;      // (area-camera frustum: not used with the RTC360)
   }
   // laser line from the nearest tracker to the newest capture
   const last = [...Object.values(agents)].map((a) => a.lastCap).filter(Boolean).sort((p, q) => q.t - p.t)[0];
@@ -452,3 +557,14 @@ renderer.setAnimationLoop((now) => {
   updateCutaway();
   renderer.render(scene, camera);
 });
+
+// for scripted screenshots (scripts, tests): window.hangarViewer.goto(t, [cx,cy,cz], [tx,ty,tz])
+window.hangarViewer = {
+  goto(t, cam, target) {
+    playing = false; $("follow").checked = false;
+    if (t < clock) dirtyAll = true;
+    clock = t;
+    if (cam) camera.position.set(...cam);
+    if (target) controls.target.set(...target);
+  },
+};

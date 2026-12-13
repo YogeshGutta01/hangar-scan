@@ -33,7 +33,7 @@ th { color: var(--muted); font-weight: 500; }
 /* viewer */
 .viewer { overflow: hidden; }
 #c { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
-.hud { position: fixed; left: 14px; top: 12px; max-width: 640px; pointer-events: none; }
+.hud { position: fixed; left: 14px; top: 12px; max-width: 640px; pointer-events: none; background: #0f1317d9; border-radius: 8px; padding: 6px 12px; }
 .hud h1 { font-size: 18px; margin: 0; }
 .hud .phase { font-size: 15px; color: var(--acc); margin: 4px 0; }
 .hud .stats { font-size: 13px; color: var(--muted); }
@@ -48,7 +48,7 @@ th { color: var(--muted); font-weight: 500; }
 .badge { font-size: 11px; padding: 2px 7px; border-radius: 10px; background: #2a323c; margin-left: 8px; vertical-align: 2px; }
 .badge.live { background: var(--bad); color: #fff; }
 .result { position: fixed; right: 14px; bottom: 64px; background: #0f1317e6; border-radius: 8px; padding: 10px 14px; font-size: 13px; }
-.panel { position: fixed; left: 14px; top: 92px; background: #0f1317d9; border-radius: 8px; padding: 10px 12px; font-size: 13px; display: flex; flex-direction: column; gap: 8px; max-width: 300px; }
+.panel { position: fixed; left: 14px; top: 104px; background: #0f1317d9; border-radius: 8px; padding: 10px 12px; font-size: 13px; display: flex; flex-direction: column; gap: 8px; max-width: 300px; }
 .panel .grp { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
 .panel .cap { width: 100%; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
 .panel button { padding: 4px 10px; font-size: 12px; }

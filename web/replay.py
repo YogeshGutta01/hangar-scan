@@ -74,14 +74,15 @@ class Recorder:
         self.write("patrol", t=self._t(t), agent=name, xy=np.round(np.asarray(xy, float), 3).tolist(),
                    yaw=round(float(yaw), 4), pts=[])
 
-    def on_ground(self, name, pts_cam, est_T, xy, yaw, t, res=6):
-        self.write("capture", t=self._t(t), agent=name, kind="ground", res=res,
+    def on_ground(self, name, pts_cam, est_T, xy, yaw, t, res=6, ext=0.0, dur=60.0, lift_s=0.0):
+        self.write("capture", t=self._t(t), agent=name, kind="ground", res=res, ext=round(ext, 3),
+                   dur=dur, lift_s=round(lift_s, 2),
                    base=[round(float(xy[0]), 3), round(float(xy[1]), 3), round(float(yaw), 4)],
                    cam=np.round(est_T[:3, :4], 4).ravel().tolist(),
                    pts=_pts(_world(est_T, pts_cam), PTS_PER_CAPTURE, self.rng))
 
-    def on_crane(self, pts_cam, est_T, xyz, t, res=6):
-        self.write("capture", t=self._t(t), agent="crane", kind="crane", res=res,
+    def on_crane(self, pts_cam, est_T, xyz, t, res=6, dur=60.0):
+        self.write("capture", t=self._t(t), agent="crane", kind="crane", res=res, dur=dur,
                    base=np.round(np.asarray(xyz, float), 3).tolist(),
                    cam=np.round(est_T[:3, :4], 4).ravel().tolist(),
                    pts=_pts(_world(est_T, pts_cam), PTS_PER_CAPTURE, self.rng))
