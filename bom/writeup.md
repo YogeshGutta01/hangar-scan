@@ -27,7 +27,7 @@ What is left on the 787 is mostly surface that no floor or crane position can se
 
 ## Cost
 
-The total is $320 k (range $281 k to $413 k), below GMR's $336 k sample design. The three RTC360s are $120 k of that. They are priced as verified used 2024 units with warranty, the same way the GMR sample prices its FANUC arm secondhand; new, they list at $96 k each. They are the premium item, and the Notes column explains why: they replace the arms, cameras and trackers, and they set both the coverage and the time.
+The total is $320 k (range $281 k to $413 k), below GMR's $336 k sample design. The three RTC360s are $120 k of that. They are priced as verified used 2024 units with warranty, the same way the GMR sample prices its FANUC arm secondhand; new, they list at $96 k each. They are the premium item, and the Notes column explains why: they replace the arms, cameras and trackers, and they set both the coverage and the time. Cost against time: the full 787 takes 26.5 min of robot time and the 1 m tilted plate 15.5 min, so the system turns a whole widebody into a 3 mm cloud in under half an hour for about a third of a million dollars. Most of that time is the scanners spinning, not robots moving, so a fourth scanner would cut the time by about a quarter for another $40 k.
 
 ## Sensor count
 
