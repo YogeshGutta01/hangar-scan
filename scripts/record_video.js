@@ -21,6 +21,7 @@ const fs = require('fs');
   await p.evaluate(() => window.hangarViewer.stop());
   const tMax = await p.evaluate(() => window.hangarViewer.frame(0).tMax);
   console.log('tMax', tMax);
+  if (!(tMax > 0)) { console.log('replay did not load (check the run id)'); await b.close(); process.exit(1); }
   const N = Math.round(fps * total), intro = 0.06, outro = 0.16;   // fractions of the video
   const C = [0, 0, 4];                                             // look at the hangar centre
   for (let i = 0; i < N; i++) {
