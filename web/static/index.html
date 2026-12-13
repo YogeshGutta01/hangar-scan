@@ -9,8 +9,8 @@
 <body class="page">
 <header>
   <h1>Hangar scan</h1>
-  <p class="sub">Upload an object STL. The system finds it in the hangar, scans it with two ground robots,
-  a crane sensor head and three laser trackers, and returns one stitched point cloud (PLY).</p>
+  <p class="sub">Upload an object STL. The system finds it in the hangar, scans it with three Leica RTC360
+  laser scanners (two on ground robots, one on the crane), and returns one stitched point cloud (PLY).</p>
 </header>
 
 <main>
@@ -32,7 +32,7 @@
       <button type="submit" id="go">Start scan</button>
       <span class="or">or try a sample:</span>
       <select id="sample">
-        <option value="tilted_plate">5 m tilted plate</option>
+        <option value="tilted_plate">5 x 2 m plate, tilted 30 deg</option>
         <option value="cavity_box">2 m box with a cavity</option>
         <option value="pipe">3 m pipe</option>
         <option value="bracket">10 cm bracket (needs a floor patrol)</option>
@@ -54,8 +54,8 @@
 </section>
 
 <section class="card small">
-  <p>Everything here is simulated: real sensors and robots (Livox Mid-360, Zivid 2+, MiR600 + FANUC CRX,
-  Leica AT960) modelled from their datasheets. The pipeline reads only the hangar STL and the simulated
+  <p>Everything here is simulated: real sensors and robots (Livox Mid-360, Leica RTC360,
+  MiR600 + Ewellix lift column) modelled from their datasheets. The pipeline reads only the hangar STL and the simulated
   sensor data. Your uploaded STL goes to the simulator only, which uses it to produce what the sensors
   would see. Runs go one at a time; a 787 takes a long while.</p>
   <p>API: <code>POST /runs</code> (multipart <code>file</code>), <code>GET /runs/{id}</code>,

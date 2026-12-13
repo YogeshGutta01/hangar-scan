@@ -114,7 +114,7 @@ const hits = cloud(0.05, false, 0xf2c200);
 const VIRIDIS = [[0.267, 0.005, 0.329], [0.283, 0.141, 0.458], [0.254, 0.265, 0.53], [0.207, 0.372, 0.553], [0.164, 0.471, 0.558],
   [0.128, 0.567, 0.551], [0.135, 0.659, 0.518], [0.267, 0.749, 0.441], [0.478, 0.821, 0.318], [0.741, 0.873, 0.15], [0.993, 0.906, 0.144]];
 let zLo = 0, zHi = 4;
-const SENSOR_COLORS = { 1: [0.88, 0.27, 0.55], 2: [0.24, 0.48, 1.0] };   // 1 ground Zivid 2+ M130, 2 crane Zivid 2+ L110
+const SENSOR_COLORS = { 1: [0.88, 0.27, 0.55], 2: [0.24, 0.48, 1.0] };   // 1 ground-unit RTC360, 2 crane-head RTC360
 let colorMode = "sensor";
 function pointColor(z, tag) { return colorMode === "sensor" && SENSOR_COLORS[tag] ? SENSOR_COLORS[tag] : heightColor(z); }
 function heightColor(z) {
