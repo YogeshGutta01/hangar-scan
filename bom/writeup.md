@@ -20,7 +20,7 @@ Sensor noise is set worse than the datasheets: RTC360 range noise is doubled (th
 
 | Object | Coverage at 3 mm | At 100 mm | RMS | Time | Collisions |
 | --- | --- | --- | --- | --- | --- |
-| Boeing 787-10 | 73.4% | 94.7% | 1.16 mm | 28.0 min | 0 |
+| Boeing 787-10 | 75.1% | 94.9% | 1.15 mm | 26.5 min | 0 |
 | Tilted plate, 4.4 m | 94.6% | 100% | 1.02 mm | 15.5 min | 0 |
 
 What is left on the 787 is mostly surface that no floor or crane position can see at 3 mm spacing: deep inside the engine nacelles and gear bays, and surfaces seen only at grazing angles.

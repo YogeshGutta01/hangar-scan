@@ -30,17 +30,21 @@ def load_config():
     return sensors, robots, total
 
 
-def _roi_points(caps, roi, per_scan=400_000):
+def _roi_points(caps, roi, per_scan=400_000, rays=False):
+    """World points inside the region of interest, a random subset per scan. With rays=True,
+    a list of (scanner origin, points) for free-space carving."""
     import numpy as np
     rng = np.random.default_rng(0)
     out = []
     for p, T, _ in caps:
         p = np.asarray(p)
         if len(p) > 4 * per_scan:
-            p = p[rng.choice(len(p), 4 * per_scan, replace=False)]
+            p = p[rng.integers(0, len(p), 4 * per_scan)]
         w = p @ T[:3, :3].T + T[:3, 3]
-        w = w[np.all((w >= roi[0]) & (w <= roi[1]), axis=1)]
-        out.append(w[:per_scan])
+        w = w[np.all((w >= roi[0]) & (w <= roi[1]), axis=1)][:per_scan]
+        out.append((T[:3, 3].copy(), w) if rays else w)
+    if rays:
+        return out
     return np.vstack(out) if out else np.zeros((0, 3))
 
 
@@ -151,15 +155,19 @@ def run(object_stl: Path, out: Path, run_dir: Path, seed: int = 0, verbose=True,
     # stations that are now known to be clear, for the surface nobody has scanned yet.
     ground_caps, rs1 = register_to_hangar(caps, hmap, roi)
     seen = _roi_points(ground_caps, roi)
+    carved = planner.carve(_roi_points(ground_caps, roi, per_scan=200_000, rays=True))
     left = planner.update(seen)
     g_reach = FloorGrid(hmap, planner.obstacles, units[0], known=lambda xy, top: planner.column_known(xy, top, 0.3))
     planner.reach = (g_reach, g_reach.reachable([u.base_xy for u in units]))
     # round 2 gets at most ~6 min of extra work per ground unit (time is scored too)
     st2, pinfo2 = planner.plan(only="floor", budget_s=2 * 360.0)
+    if not st2:
+        say(f"plan 2: no further reachable station ({carved:,} voxels carved free by the first scans)")
     if st2:
         fa2, fb2 = split_floor(st2, [units[0].base_xy, units[1].base_xy])
         grid2 = g_reach
-        say(f"plan 2: {len(st2)} more floor stations for the {left} targets still unscanned")
+        say(f"plan 2: {len(st2)} more floor stations for the {left} targets still unscanned "
+            f"({carved:,} voxels carved free by the first scans)")
         if hooks.get("on_plan"):
             hooks["on_plan"](2, [(u.name, p, r) for u, st in zip(units, (fa2, fb2)) for _, p, _, r in st])
         for u, st in zip(units, (fa2, fb2)):

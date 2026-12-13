@@ -77,11 +77,38 @@ class StationPlanner:
         if vm is not None:
             self.scene.add_triangles(vm)
 
+    def carve(self, rays, samples=128, stop_short=0.15, chunk=50_000):
+        """Free-space carving (as in OctoMap): every voxel a scanner ray passed through on
+        its way to a return is empty. rays: list of (origin, world points). Updates the
+        coarse model's UNKNOWN voxels to FREE; OCCUPIED voxels are never cleared."""
+        m = self.model
+        shape = np.array(m.shape)
+        n_free = 0
+        f = (np.arange(samples) + 0.5) / samples
+        for o, pts in rays:
+            for i in range(0, len(pts), chunk):
+                q = pts[i:i + chunk]
+                d = q - o
+                L = np.linalg.norm(d, axis=1)
+                keep = L > 0.3
+                d, L = d[keep], L[keep]
+                tmax = (L - stop_short) / L
+                s = o + d[:, None, :] * (f[None, :, None] * tmax[:, None, None])
+                idx = np.floor((s.reshape(-1, 3) - m.origin) / m.voxel).astype(np.int64)
+                ok = np.all((idx >= 0) & (idx < shape), axis=1)
+                idx = idx[ok]
+                st = m.state[idx[:, 0], idx[:, 1], idx[:, 2]]
+                idx = idx[st == CoarseModel.UNKNOWN]
+                m.state[idx[:, 0], idx[:, 1], idx[:, 2]] = CoarseModel.FREE
+                n_free += len(idx)
+        return n_free
+
     def update(self, scan_pts, seen_radius=0.15):
         """Phase 2: add what the first scans saw (registered points, world frame). They become
         obstacles and occluders; targets within 15 cm of a scanned point are done, so what is
         left is the surface nobody has scanned yet."""
         p = _thin(np.asarray(scan_pts, float), 0.10)
+        p = p[self.hmap.distance_to_structure(p) > 0.05]     # floor / walls are not obstacles
         self.scan_pts = p
         self.scan_tree2 = cKDTree(p[:, :2])
         d, _ = cKDTree(p).query(self.targets, distance_upper_bound=seen_radius)
@@ -93,9 +120,8 @@ class StationPlanner:
     def column_known(self, xy, top, margin=0.5):
         """Is the space the unit + raised column will occupy known to be empty? (The sensed-
         geometry test in floor_ok handles what is there; this handles what was never seen.)
-        Phase 1: every coarse-model voxel in the column's cylinder must be observed (free).
-        Phase 2: also accepted when the scanners saw surface right above the cylinder: those
-        rays passed through it, and no point was returned inside it."""
+        Every coarse-model voxel in the column's cylinder must be observed free: by the
+        overview lidars (phase 1) or carved by the laser scans' rays (phase 2, carve())."""
         m = self.model
         r = np.hypot(self.unit.fx, self.unit.fy) / 2
         ring = [(0, 0)] + [(r * np.cos(a), r * np.sin(a)) for a in np.linspace(0, 2 * np.pi, 8, endpoint=False)]
@@ -103,15 +129,7 @@ class StationPlanner:
         q = np.array([[xy[0] + dx, xy[1] + dy, z] for dx, dy in ring for z in zs])
         idx = np.floor((q - m.origin) / m.voxel).astype(int)
         inside = np.all((idx >= 0) & (idx < np.array(m.shape)), axis=1)
-        if not inside.any() or not (m.state[tuple(idx[inside].T)] == CoarseModel.UNKNOWN).any():
-            return True
-        if self.scan_pts is None:
-            return False
-        near = self.scan_tree2.query_ball_point(xy, r=r + margin)
-        if not near:
-            return False
-        z = self.scan_pts[near, 2]
-        return bool((z > top + margin).sum() >= 20)
+        return bool(not inside.any() or not (m.state[tuple(idx[inside].T)] == CoarseModel.UNKNOWN).any())
 
     # -- safety (planner side: only sensed geometry) -------------------------------------
     def floor_ok(self, xy, top, margin=0.5, vmargin=0.3):

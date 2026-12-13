@@ -31,7 +31,7 @@ prices in `bom/bom.pdf`):
 
 | Object | Coverage @3 mm | @100 mm | RMS | Time | Collisions |
 | --- | --- | --- | --- | --- | --- |
-| Boeing 787-10 | 73.4% | 94.7% | 1.16 mm | 28.0 min | 0 |
+| Boeing 787-10 | 75.1% | 94.9% | 1.15 mm | 26.5 min | 0 |
 | Tilted plate (4.4 m) | 94.6% | 100% | 1.02 mm | 15.5 min | 0 |
 
 ## Quick start
