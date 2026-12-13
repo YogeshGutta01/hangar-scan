@@ -6,7 +6,7 @@ The system has three layers. Six Livox Mid-360 lidars on the 12 m catwalk watch 
 
 ## Why laser scanners
 
-The coverage score counts a surface point only when a measured point lies within 3 mm of it. That needs point spacing of about 3 to 5 mm and noise well under 3 mm over the whole object. An area camera on an arm meets this but sees about 1 m² per shot, so a 787 (about 2,100 m² of surface) needs thousands of shots, plus a tracker system to know each camera's pose. One RTC360 setup at its "3 mm at 10 m" setting measures every surface within about 18 m at that spacing, at 2 million points per second, in about 3 minutes. Three scanners working in parallel finish a 787 in under 30 minutes. An earlier version of this design (arm-mounted Zivid cameras and three Leica AT960 trackers) scored 31% at 3 mm on the 787 in 255 minutes. It cost $1.05 M against $0.32 M now.
+The coverage score counts a surface point only when a measured point lies within 3 mm of it. That needs point spacing of about 3 to 5 mm and noise well under 3 mm over the whole object. An area camera on an arm meets this but sees about 1 m² per shot, so a 787 (about 2,100 m² of surface) needs thousands of shots, plus a tracker system to know each camera's pose. One RTC360 setup at its "3 mm at 10 m" setting measures every surface within about 18 m at that spacing, at 2 million points per second, in about 3 minutes. Three scanners working in parallel finish a 787 in about 30 minutes. An earlier version of this design (arm-mounted Zivid cameras and three Leica AT960 trackers) scored 31% at 3 mm on the 787 in 255 minutes. It cost $1.05 M against $0.32 M now.
 
 ## Autonomy and safety
 
@@ -20,14 +20,14 @@ Sensor noise is set worse than the datasheets: RTC360 range noise is doubled (th
 
 | Object | Coverage at 3 mm | At 100 mm | RMS | Time | Collisions |
 | --- | --- | --- | --- | --- | --- |
-| Boeing 787-10 | 75.1% | 94.9% | 1.15 mm | 26.5 min | 0 |
-| Tilted plate, 4.4 m | 94.6% | 100% | 1.02 mm | 15.5 min | 0 |
+| Boeing 787-10 | 78.1% | 95.2% | 1.19 mm | 30.4 min | 0 |
+| Tilted plate, 4.4 m | 94.8% | 100% | 1.07 mm | 14.9 min | 0 |
 
 What is left on the 787 is mostly surface that no floor or crane position can see at 3 mm spacing: deep inside the engine nacelles and gear bays, and surfaces seen only at grazing angles.
 
 ## Cost
 
-The total is $320 k (range $281 k to $413 k), below GMR's $336 k sample design. The three RTC360s are $120 k of that. They are priced as verified used 2024 units with warranty, the same way the GMR sample prices its FANUC arm secondhand; new, they list at $96 k each. They are the premium item, and the Notes column explains why: they replace the arms, cameras and trackers, and they set both the coverage and the time. Cost against time: the full 787 takes 26.5 min of robot time and the 4.4 m tilted plate about 15 min, so the system turns a whole widebody into a 3 mm cloud in under half an hour for about a third of a million dollars. A lower-cost variant with two scanners (crane head and one ground unit) is in a separate BOM.
+The total is $320 k (range $281 k to $413 k), below GMR's $336 k sample design. The three RTC360s are $120 k of that. They are priced as verified used 2024 units with warranty, the same way the GMR sample prices its FANUC arm secondhand; new, they list at $96 k each. They are the premium item, and the Notes column explains why: they replace the arms, cameras and trackers, and they set both the coverage and the time. Cost against time: the full 787 takes 30.4 min of robot time and the 4.4 m tilted plate 14.9 min, so the system turns a whole widebody into a 3 mm cloud in about half an hour for about a third of a million dollars. A lower-cost variant with two scanners (crane head and one ground unit, $206 k) is in a separate BOM: it reaches the same coverage (79.7% at 3 mm) but takes 37.5 min.
 
 ## Sensor count
 

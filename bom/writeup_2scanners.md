@@ -29,7 +29,7 @@ What is left on the 787 is mostly surface that no floor or crane position can se
 
 ## Cost
 
-The total is $206 k (range $180 k to $267 k), about $114 k less than the 3-scanner design ($320 k) and $130 k below GMR's $336 k sample design. The two RTC360s are priced as verified used 2024 units with warranty (secondhand prices are allowed by the rules); new, they list at $96 k each. They are the premium item, and the Notes column explains why. Cost against time: with one ground unit the planner gives the crane head more of the work (8 crane stations against 5), so the 787 takes 37.5 min instead of about 27 min, and coverage at 3 mm comes out slightly higher in this run (79.7%). The 3-scanner design buys speed; this variant buys the same coverage for about two thirds of the price.
+The total is $206 k (range $180 k to $267 k), about $114 k less than the 3-scanner design ($320 k) and $130 k below GMR's $336 k sample design. The two RTC360s are priced as verified used 2024 units with warranty (secondhand prices are allowed by the rules); new, they list at $96 k each. They are the premium item, and the Notes column explains why. Cost against time: with one ground unit the planner gives the crane head more of the work (8 crane stations against 5), so the 787 takes 37.5 min instead of 30.4 min, and coverage at 3 mm comes out about the same (79.7% against 78.1%). The 3-scanner design buys speed; this variant buys the same coverage for about two thirds of the price.
 
 ## Sensor count
 

@@ -4,7 +4,8 @@ Autonomous multi-robot system that finds an unknown object in the GMR challenge 
 and scans it into one stitched point cloud (PLY).
 
 **Live demo:** http://104.196.50.53 (upload an STL, watch the robots live or run in the background, download the PLY and report)  
-**BOM and write-up:** [`bom/bom.pdf`](bom/bom.pdf) · **Sensor config:** [`config/sensors.yaml`](config/sensors.yaml)
+**BOM and write-up:** [`bom/bom.pdf`](bom/bom.pdf) (3 scanners, $319,839) · lower-cost variant [`bom/bom_2scanners.pdf`](bom/bom_2scanners.pdf) (2 scanners, $205,762)  
+**Sensor config:** [`config/sensors.yaml`](config/sensors.yaml)
 
 **Hardware** (all real products, specs in `config/sensors.yaml` with datasheet links,
 prices in `bom/bom.pdf`):
@@ -21,10 +22,12 @@ prices in `bom/bom.pdf`):
 2. Plan: scanner stations are chosen greedily for the most not-yet-seen surface per second
    of work, at the 3 mm or 6 mm resolution setting, counting a surface as covered only
    within the range where the point spacing stays near 3 mm. Work is balanced between the
-   crane and the two ground units.
+   crane and the ground units.
 3. Scan: ground units drive A* paths (straight segments) and only into space the sensors
    have seen empty; the column is raised only where the space above was seen empty.
    A second round, planned from the first scans, sends them under the aircraft.
+   The two units share their commanded routes and give way to each other; the simulator
+   checks every body against the object, the hangar and the other unit (rule 17).
 4. Register: every scan is aligned to the known hangar walls, floor and catwalks
    (point-to-plane ICP against the hangar STL), which removes odometry / crane errors.
 5. Merge: the scans are cropped to the object region, hangar structure is removed, and
@@ -34,8 +37,10 @@ prices in `bom/bom.pdf`):
 
 | Object | Coverage @3 mm | @100 mm | RMS | Time | Collisions |
 | --- | --- | --- | --- | --- | --- |
-| Boeing 787-10 | 75.1% | 94.9% | 1.15 mm | 26.5 min | 0 |
-| Tilted plate (4.4 m) | 94.6% | 100% | 1.02 mm | 15.5 min | 0 |
+| Boeing 787-10, 3 scanners | 78.1% | 95.2% | 1.19 mm | 30.4 min | 0 |
+| Tilted plate (4.4 m), 3 scanners | 94.8% | 100% | 1.07 mm | 14.9 min | 0 |
+| Boeing 787-10, 2 scanners (`--ground-units 1`) | 79.7% | 96.5% | 1.20 mm | 37.5 min | 0 |
+| Tilted plate (4.4 m), 2 scanners | 94.5% | 100% | 1.06 mm | 24.8 min | 0 |
 
 ## Quick start
 
@@ -44,6 +49,7 @@ bash setup_mac.sh                                    # macOS: creates the "hanga
 conda activate hangar
 python run.py --check                                # validates config + hangar map
 python run.py --object path/to/object.stl --out scan.ply
+python run.py --object path/to/object.stl --out scan.ply --ground-units 1   # 2-scanner variant
 ```
 
 Scoring and checks:
