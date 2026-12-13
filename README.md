@@ -5,7 +5,8 @@ and scans it into one stitched point cloud (PLY).
 
 **Live demo:** http://104.196.50.53 (upload an STL, watch the robots live or run in the background, download the PLY and report)  
 **BOM and write-up:** [`bom/bom.pdf`](bom/bom.pdf) (3 scanners, $319,839) · lower-cost variant [`bom/bom_2scanners.pdf`](bom/bom_2scanners.pdf) (2 scanners, $205,762)  
-**Sensor config:** [`config/sensors.yaml`](config/sensors.yaml)
+**Sensor config:** [`config/sensors.yaml`](config/sensors.yaml)  
+**Demo video:** [`docs/demo_787.mp4`](docs/demo_787.mp4) (80 s, full Boeing 787 run: 30.4 min simulated, 0 collisions)
 
 **Hardware** (all real products, specs in `config/sensors.yaml` with datasheet links,
 prices in `bom/bom.pdf`):
@@ -47,6 +48,7 @@ prices in `bom/bom.pdf`):
 ```bash
 bash setup_mac.sh                                    # macOS: creates the "hangar" conda env
 conda activate hangar
+# Linux / other: python3.11 -m venv .venv && . .venv/bin/activate && pip install -r requirements.txt
 python run.py --check                                # validates config + hangar map
 python run.py --object path/to/object.stl --out scan.ply
 python run.py --object path/to/object.stl --out scan.ply --ground-units 1   # 2-scanner variant
