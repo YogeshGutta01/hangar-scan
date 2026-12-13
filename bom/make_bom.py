@@ -1,13 +1,22 @@
-"""Build bom/bom.pdf from bom/bom.csv in the layout of GMR's sample BOM.
-Run: python bom/make_bom.py"""
-import csv, pathlib, datetime
+"""Build the BOM PDF in the layout of GMR's sample BOM.
+Run: python bom/make_bom.py        -> bom/bom.pdf from bom.csv + writeup.md (3 scanners)
+     python bom/make_bom.py 2      -> bom/bom_2scanners.pdf from bom_2scanners.csv + writeup_2scanners.md"""
+import csv, pathlib, datetime, sys
 from reportlab.lib.pagesizes import landscape, A3
 from reportlab.lib import colors
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Table, TableStyle, Spacer
 
 HERE = pathlib.Path(__file__).parent
-rows = list(csv.DictReader(open(HERE / "bom.csv")))
+VARIANT = sys.argv[1] if len(sys.argv) > 1 else "3"
+SUFFIX = "" if VARIANT == "3" else "_2scanners"
+INTRO = {
+    "3": "Six overhead Livox Mid-360 lidars find the object. Three Leica RTC360 laser scanners do the scanning: "
+         "two on MiR600 ground units with Ewellix LIFTKIT lift columns, one hung upside down on the hangar crane. ",
+    "2": "Lower-cost variant. Six overhead Livox Mid-360 lidars find the object. Two Leica RTC360 laser scanners do the "
+         "scanning: one on a MiR600 ground unit with an Ewellix LIFTKIT lift column, one hung upside down on the hangar crane. ",
+}[VARIANT]
+rows = list(csv.DictReader(open(HERE / f"bom{SUFFIX}.csv")))
 money = lambda v: f"${v:,.0f}"
 pt = sum(int(r["qty"]) * float(r["unit"]) for r in rows)
 lo = sum(int(r["qty"]) * float(r["unit_low"]) for r in rows)
@@ -24,13 +33,12 @@ def summary():
     for g, v in groups.items():
         print(f"  {g:28s} {money(v):>12s}")
 
-def pdf(path=HERE / "bom.pdf"):
+def pdf(path=HERE / f"bom{SUFFIX}.pdf"):
     ss = getSampleStyleSheet()
     s = ParagraphStyle("s", parent=ss["BodyText"], fontSize=7.5, leading=9.5)
     b = ParagraphStyle("b", parent=s, fontName="Helvetica-Bold")
-    story = [Paragraph("Hangar Scan Challenge: bill of materials", ss["Title"]),
-             Paragraph("Six overhead Livox Mid-360 lidars find the object. Three Leica RTC360 laser scanners do the scanning: "
-                       "two on MiR600 ground units with Ewellix LIFTKIT lift columns, one hung upside down on the hangar crane. "
+    story = [Paragraph("Hangar Scan Challenge: bill of materials" + ("" if VARIANT == "3" else " (2-scanner variant)"), ss["Title"]),
+             Paragraph(INTRO +
                        "Every scan is registered to the known hangar walls and floor, so no trackers or fiducials are needed. "
                        "Prices are USD estimates from public sources, not quotes. Integration labour is excluded. "
                        "Notes give the justification for each premium item; the write-up follows the table. "
@@ -59,7 +67,7 @@ def pdf(path=HERE / "bom.pdf"):
     t = Table(data, colWidths=[85, 110, 28, 90, 65, 60, 110, 560], repeatRows=1)
     t.setStyle(TableStyle(style + [("FONTSIZE", (0, 0), (-1, -1), 7.5)]))
     story.append(t)
-    wu = HERE / "writeup.md"
+    wu = HERE / f"writeup{SUFFIX}.md"
     if wu.exists():
         story.append(Spacer(1, 12))
         for para in wu.read_text().split("\n\n"):

@@ -54,8 +54,9 @@ def _thin(pts, cell):
 
 
 class StationPlanner:
-    def __init__(self, model: CoarseModel, hmap, unit, crane, target_cell=0.30, occluder_cell=0.20):
+    def __init__(self, model: CoarseModel, hmap, unit, crane, target_cell=0.30, occluder_cell=0.20, n_ground=2):
         self.model, self.hmap, self.unit, self.crane = model, hmap, unit, crane
+        self.n_ground = n_ground
         self.target_cell, self.occluder_cell = target_cell, occluder_cell
         occ = model.centers(CoarseModel.OCCUPIED)
         unk = model.unknown_near_occupied(0.6)
@@ -227,7 +228,7 @@ class StationPlanner:
         # Balance the work: two ground units share the floor stations, one crane head does
         # its own. A station costs more the further its agent is ahead of the other.
         load = {"floor": 0.0, "crane": 0.0}
-        n_agents = {"floor": 2.0, "crane": 1.0}
+        n_agents = {"floor": float(self.n_ground), "crane": 1.0}
         while True:
             gains = np.array([(~seen[v]).sum() for v in vis], float)
             if gains.max() < min_gain * len(self.targets):
@@ -269,6 +270,8 @@ def order_route(start_xy, pts):
 def split_floor(stations, starts):
     """Two ground units: split the floor stations into two halves along the object's long
     axis (k-means with 2 centres), each unit takes the half nearer to where it starts."""
+    if len(starts) == 1:
+        return [list(stations)]
     if not stations:
         return [], []
     P = np.array([p[:2] for _, p, *_ in stations])

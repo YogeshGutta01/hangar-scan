@@ -1,0 +1,27 @@
+group,item,make_model,qty,unit,unit_low,unit_high,basis,source,notes
+OVERVIEW SENSING,Overview lidar,Livox Mid-360,6,1450,1200,1750,listing,ebay.com/itm/396765635864,"Six units hang upside down from the 12 m catwalk: four corners and the middle of each long wall. They search the floor for the object and build the coarse model. In simulation, four corners left the hangar centre out of range, so six are needed."
+OVERVIEW SENSING,Catwalk clamp and bracket,Fabricated aluminium,6,150,100,250,estimate,in-house,
+OVERVIEW SENSING,Lidar power and Ethernet run,PoE splitters + Cat6A,1,800,500,1200,estimate,in-house,
+LASER SCANNERS,3D laser scanner,Leica RTC360,2,40164,40164,52000,secondhand,global-geosystems.com/en/used-leica-rtc360/,"Justification (premium item): 2 M points/s, 0.4 mm range noise at 10 m, 360 x 300 deg field of view. One setup at the 3 mm setting covers every surface within ~18 m at the point spacing the 3 mm coverage score needs, in about 3 minutes. Two ride the ground units and one hangs on the crane, so a 787 is done in under 30 min with 0 contact. Price: used 2024 unit, verified, 6-month warranty, EUR 37,000 ex VAT with 4 GEB361 batteries, GKL341 charger and case (Global Geosystems), converted at the ECB reference rate of 1.0855 (10 Dec 2026). The same dealer lists a nearly-new unit at EUR 40,000 and a demo unit at EUR 41,500. High: allowance for recalibration by Leica. New list price is $96,152 (Leica shop PDF)."
+LASER SCANNERS,Scanner adapter and tribrach,Leica GDF321 + adapter,2,450,300,600,estimate,leica-geosystems.com accessory list,Quick-release mount on the lift top plate and on the crane head.
+CRANE SENSOR HEAD,Sensor head frame,Fabricated,1,6000,4000,9000,estimate,GMR sample BOM,
+CRANE SENSOR HEAD,Hoist reeving kit,Crane OEM,1,12000,8000,18000,estimate,GMR sample BOM,
+CRANE SENSOR HEAD,Hoist encoder,Crane OEM,1,900,600,1200,estimate,GMR sample BOM,
+CRANE SENSOR HEAD,Load test,Third party,1,4000,3000,6000,estimate,GMR sample BOM,
+CRANE SENSOR HEAD,Sensor head battery,LiFePO4 pack,1,450,350,600,estimate,GMR sample BOM,
+CRANE SENSOR HEAD,Wireless bridge (crane),Moxa AWK-1137C,1,663,663,663,list,GMR sample BOM,
+GROUND UNIT (x1),Mobile platform,MiR600,1,60000,50000,75000,quote required,mobile-industrial-robots.com,"Justification: 600 kg payload carries the lift column and scanner with a wide tip-over margin. It ships with two SICK microScan3 safety lidars and two RealSense D435 cameras, so no extra safety sensors are bought. Its 8.3 h runtime covers many full scans."
+GROUND UNIT (x1),Safety lidar,SICK microScan3 (built into MiR600),2,0,0,0,included,MiR600 datasheet,"Counted toward the 20-sensor limit. Stand-alone price $5,579 (DigiKey) for reference."
+GROUND UNIT (x1),Obstacle depth camera,Intel RealSense D435 (built into MiR600),2,0,0,0,included,MiR600 datasheet,Counted toward the 20-sensor limit.
+GROUND UNIT (x1),Lift column,Ewellix LIFTKIT-0S-601 (1400 mm stroke),1,9000,7000,12000,estimate,"vention.com part PR-EW-001-0309 (Ewellix LIFTKIT, 900 mm stroke: $6,580) scaled for the 1400 mm stroke","Raises the scanner from 1.4 m to 2.8 m: 1500 N push, 80 mm/s, 210 Nm dynamic moment (5.35 kg scanner at the top). Lowered before every drive for tip-over margin."
+GROUND UNIT (x1),Lift controller,Ewellix SCU control unit,1,800,600,1100,estimate,ewellix.com LIFTKIT datasheet (ordered with the column),
+GROUND UNIT (x1),Deck adapter plate,Fabricated steel,1,3000,2000,4500,estimate,in-house,
+GROUND UNIT (x1),Wireless bridge (AMR),Moxa AWK-1137C,1,663,663,663,list,GMR sample BOM,
+GROUND UNIT (x1),Charging station,MiR charge station,1,8000,6000,10000,quote required,mobile-industrial-robots.com,
+COMPUTE AND NETWORK,Edge computer,Neousys Nuvo-9160GC,1,1750,1750,1750,list,GMR sample BOM,
+COMPUTE AND NETWORK,GPU,NVIDIA RTX 2000 Ada,1,708,708,708,list,GMR sample BOM,
+COMPUTE AND NETWORK,Memory and 10GbE NIC,Various,1,900,900,900,list,GMR sample BOM,
+COMPUTE AND NETWORK,10GbE switch,Managed switch,1,1200,1200,1200,list,GMR sample BOM,
+COMPUTE AND NETWORK,Wireless access point,Industrial AP,2,1000,800,1200,estimate,GMR sample BOM,
+SAFETY AND CALIBRATION,Wireless e-stop,Industrial wireless e-stop,1,1500,1200,2000,estimate,GMR sample BOM,
+SAFETY AND CALIBRATION,Hard-wired e-stop,Mushroom e-stop,4,150,100,200,list,GMR sample BOM,

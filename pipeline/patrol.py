@@ -37,10 +37,12 @@ def _base_samples(xy, yaw, fx=1.35, fy=0.91, h=1.32):
 
 def patrol(units, hmap, max_range=1.5, k=4.0, min_height=0.05, eps=0.08, min_points=8,
            on_step=None, keep_frames=40, wall_band=0.3, fixture_band=0.2):
-    """units: two GroundUnits. Returns (CoarseModel or None, info dict)."""
+    """units: one or two GroundUnits. Returns (CoarseModel or None, info dict)."""
     ys, xs = lanes(hmap)
     half = len(ys) // 2
     plans = [list(ys[:half]), list(ys[half:][::-1])]          # unit 0 from the south, unit 1 from the north
+    if len(units) == 1:
+        plans = [list(ys)]
     route = []
     for u, lane_ys in zip(units, plans):
         wp = []
@@ -56,16 +58,16 @@ def patrol(units, hmap, max_range=1.5, k=4.0, min_height=0.05, eps=0.08, min_poi
         probes[:, 2] = np.maximum(probes[:, 2], 0.35)          # wheels touch the floor by design
         ok = (hmap.distance_to_structure(probes) > 0.3).reshape(len(wp), -1).all(axis=1)
         route[k] = [w for w, good in zip(wp, ok) if good]
-    idx = [0, 0]
+    idx = [0] * len(units)
     hits, frames = [], []          # world points flagged as new, with the frame id they came from
-    history = [[], []]             # recent (origin, points) per unit, for the coarse model
+    history = [[] for _ in units]           # recent (origin, points) per unit, for the coarse model
     sigma_fn = units[0].depth_sigma
     fid = 0
     collisions = 0
     holds = [0, 0]
-    while idx[0] < len(route[0]) or idx[1] < len(route[1]):
+    while any(idx[i] < len(route[i]) for i in range(len(units))):
         # advance the unit that is earlier on the shared clock
-        live = [i for i in (0, 1) if idx[i] < len(route[i])]
+        live = [i for i in range(len(units)) if idx[i] < len(route[i])]
         i = min(live, key=lambda j: units[j].agent.t)
         u = units[i]
         (xy, yaw) = route[i][idx[i]]
@@ -117,8 +119,8 @@ def patrol(units, hmap, max_range=1.5, k=4.0, min_height=0.05, eps=0.08, min_poi
             m = lab == c
             if len(np.unique(F[m])) >= 2:              # confirmed in two frames
                 obj = P[m]
-                orig = np.vstack([np.repeat(o[None], len(p), 0) for o, p in history[0] + history[1]])
-                ends = np.vstack([p for _, p in history[0] + history[1]])
+                orig = np.vstack([np.repeat(o[None], len(p), 0) for h in history for o, p in h])
+                ends = np.vstack([p for h in history for _, p in h])
                 near = np.flatnonzero(np.linalg.norm(ends - obj.mean(0), axis=1) < 3.0)
                 if len(near) > 20000:                    # free-space carving is per ray: cap it
                     near = np.random.default_rng(0).choice(near, 20000, replace=False)

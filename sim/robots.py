@@ -57,6 +57,8 @@ class GroundUnit:
         self.noise = (n["xy_mm"] / 1000, n["z_mm"] / 1000, n["yaw_deg"], n["roll_pitch_deg"])
         self.rng = np.random.default_rng(seed)
         self.agent = Agent(name, Battery(amr["battery_runtime_h"], amr["charge_time_h"]), log)
+        self.track = []                # (t_start, t_end, xy_from, xy_to, yaw) of every drive (commanded poses)
+        self.others = []               # the other ground units; their commanded tracks are shared by the fleet manager
         self.log = log
         hangar, obj = world.collision_meshes
         self.cc = CollisionChecker(hangar, obj)
@@ -114,6 +116,7 @@ class GroundUnit:
             t = move_time(dist, self.speed, self.accel) if dist > 1e-3 else 0.0
             t += turn / self.turn_rate                         # turn on the spot
             self.agent.spend(t, "drive", to=np.round(xy, 3).tolist())
+            self.track.append((self.agent.t - t, self.agent.t, self.base_xy.copy(), np.asarray(xy, float), float(yaw)))
         sxy, sz, syaw, srp = self.noise
         err = np.eye(4)
         err[:3, :3] = R.from_euler("xyz", [self.rng.normal(0, np.radians(srp)), self.rng.normal(0, np.radians(srp)),
@@ -134,9 +137,31 @@ class GroundUnit:
         self.drive_to(xy, yaw)
         return True
 
+    def give_way(self, xy, yaw, dwell_s=240.0, clearance=0.4, wait_s=5.0, max_wait_s=900.0):
+        """Fleet manager: before a drive, wait until the other units' commanded tracks keep
+        `clearance` m away from this drive and from its end pose for `dwell_s` (a scan
+        and lift). Uses only commanded poses, which the fleet manager knows."""
+        if not self.others:
+            return
+        a, b = self.base_xy.copy(), np.asarray(xy, float)
+        dist = float(np.linalg.norm(b - a))
+        turn = abs((yaw - self.base_yaw + np.pi) % (2 * np.pi) - np.pi)
+        t_move = (move_time(dist, self.speed, self.accel) if dist > 1e-3 else 0.0) + turn / self.turn_rate
+        waited = 0.0
+        while waited <= max_wait_s:
+            t0 = self.agent.t
+            probes = [(t0 + f * t_move, a + f * (b - a), yaw) for f in np.linspace(0, 1, max(2, int(dist / 0.25) + 1))]
+            probes += [(t0 + t_move + s, b, yaw) for s in np.arange(0.0, dwell_s + 1e-6, 2.0)]
+            if not any(_overlap(p, y, *track_pose(o, t), self.fx, self.fy, clearance)
+                       for o in self.others for t, p, y in probes):
+                break
+            self.agent.spend(wait_s, "wait", reason="give way to another unit")
+            waited += wait_s
+
     def drive_segment(self, xy, yaw, step=0.25):
         """Turn to yaw, then drive straight to xy. The simulator checks the AMR body every
         `step` m along the way and stops there on contact (logged, returns False)."""
+        self.give_way(xy, yaw)
         a, b = self.base_xy.copy(), np.asarray(xy, float)
         n = max(1, int(np.ceil(np.linalg.norm(b - a) / step)))
         for t in np.linspace(0, 1, n + 1)[1:]:
@@ -185,3 +210,56 @@ class GroundUnit:
         self.scans += 1
         self.set_lift(0.0)                 # lower before driving (tip-over margin)
         return pts, est_T
+
+
+def track_pose(u, t):
+    """Commanded (xy, yaw) of ground unit u at time t, from its drive track."""
+    p, yaw = (u.track[0][2], u.track[0][4]) if u.track else (u.base_xy, u.base_yaw)
+    for t0, t1, a, b, y in u.track:
+        if t < t0:
+            break
+        yaw = y
+        p = b if t >= t1 else a + (t - t0) / max(t1 - t0, 1e-9) * (b - a)
+    return np.asarray(p, float), yaw
+
+
+def _overlap(p1, y1, p2, y2, fx, fy, margin=0.0):
+    """Do two AMR footprints (fx x fy rectangles, grown by margin) overlap? Separating axes."""
+    if np.linalg.norm(np.subtract(p1, p2)) > np.hypot(fx, fy) + 2 * margin:
+        return False
+    h = np.array([fx / 2 + margin, fy / 2 + margin])
+    R1 = np.array([[np.cos(y1), -np.sin(y1)], [np.sin(y1), np.cos(y1)]])
+    R2 = np.array([[np.cos(y2), -np.sin(y2)], [np.sin(y2), np.cos(y2)]])
+    d = np.subtract(p2, p1)
+    for ax in (R1[:, 0], R1[:, 1], R2[:, 0], R2[:, 1]):
+        r1 = np.abs(R1.T @ ax) @ h
+        r2 = np.abs(R2.T @ ax) @ h
+        if abs(d @ ax) > r1 + r2:
+            return False
+    return True
+
+
+def check_units_clear(units, log=None, step_s=0.5):
+    """Simulator check (rule 17) for contact between ground units. The units are simulated
+    one after the other, so their drives are replayed here on the shared clock and the two
+    AMR footprints (rectangles at their poses) are compared every `step_s` seconds. The
+    crane head works at z >= 17 m, far above the top of a raised column (about 2.7 m), so
+    it cannot touch a ground unit. Returns the contacts (also written to the run log)."""
+    hits = []
+    for i in range(len(units)):
+        for j in range(i + 1, len(units)):
+            a, b = units[i], units[j]
+            if not a.track or not b.track:
+                continue
+            inside = False
+            for t in np.arange(0.0, max(a.agent.t, b.agent.t) + step_s, step_s):
+                (pa, ya), (pb, yb) = track_pose(a, t), track_pose(b, t)
+                close = _overlap(pa, ya, pb, yb, a.fx, a.fy)
+                if close and not inside:
+                    h = {"body": a.name + "_base", "with": b.name + "_base",
+                         "point": np.round(np.r_[(pa + pb) / 2, 0.3], 3).tolist()}
+                    hits.append(h)
+                    if log is not None:
+                        log.event("collision", agent=a.name, t=round(float(t), 3), **h)
+                inside = close
+    return hits

@@ -48,7 +48,7 @@ def _roi_points(caps, roi, per_scan=400_000, rays=False):
     return np.vstack(out) if out else np.zeros((0, 3))
 
 
-def run(object_stl: Path, out: Path, run_dir: Path, seed: int = 0, verbose=True, hooks=None):
+def run(object_stl: Path, out: Path, run_dir: Path, seed: int = 0, verbose=True, hooks=None, ground_units: int = 2):
     """hooks (optional, for viewers): dict with any of
     on_patrol(unit_index, xy, yaw, t, new_points), on_found(model), on_plan(round, stations),
     on_ground(unit_name, points_cam, est_T, xy, yaw, t), on_crane(points_cam, est_T, xyz, t),
@@ -68,7 +68,7 @@ def run(object_stl: Path, out: Path, run_dir: Path, seed: int = 0, verbose=True,
     from sim.clock import RunLog
     from sim.crane import CraneHead
     from sim.io import write_ply
-    from sim.robots import GroundUnit
+    from sim.robots import GroundUnit, check_units_clear
     from sim.world import World
 
     hooks = hooks or {}
@@ -87,8 +87,11 @@ def run(object_stl: Path, out: Path, run_dir: Path, seed: int = 0, verbose=True,
     world = World(HANGAR_STL, object_stl, cfgs, seed=seed)
     for n, T in overview_lidar_poses().items():
         world.install_fixed(n, "overview_lidar", T)
-    units = [GroundUnit(f"ground_{i + 1}", world, robots, log=log, seed=seed + 1 + i) for i in range(2)]
-    units[0].base_xy, units[1].base_xy = np.array([-38.0, -34.5]), np.array([38.0, 34.5])  # staging corners
+    units = [GroundUnit(f"ground_{i + 1}", world, robots, log=log, seed=seed + 1 + i) for i in range(ground_units)]
+    for u, xy in zip(units, ([-38.0, -34.5], [38.0, 34.5])):     # staging corners
+        u.base_xy = np.array(xy)
+    for u in units:
+        u.others = [o for o in units if o is not u]
     crane = CraneHead(world, robots, log=log, seed=seed + 7, start=robots["crane_head"]["park_xyz_m"])
 
     # --- pipeline side: only sensor data + hangar map from here on ------------------------
@@ -123,15 +126,14 @@ def run(object_stl: Path, out: Path, run_dir: Path, seed: int = 0, verbose=True,
     roi = (model.aabb_min - 0.5, model.aabb_max + 0.5)
     roi[0][2] = max(roi[0][2], 0.0)
     use_crane = model.aabb_max[2] > units[0].scanner_z_range[1] - 0.3   # ground scanners can't see the top
-    planner = StationPlanner(model, hmap, units[0], crane if use_crane else None)
+    planner = StationPlanner(model, hmap, units[0], crane if use_crane else None, n_ground=len(units))
     grid = FloorGrid(hmap, planner.obstacles, units[0], known=lambda xy, top: planner.column_known(xy, top, 0.3))
     planner.reach = (grid, grid.reachable([u.base_xy for u in units]))
     stations, pinfo = planner.plan()
     floor = [s for s in stations if s[0] == "floor"]
     crane_st = [s for s in stations if s[0] == "crane"]
-    fa, fb = split_floor(floor, [units[0].base_xy, units[1].base_xy])
-    fa = [fa[i] for i in order_route(units[0].base_xy, [p for _, p, *_ in fa])]
-    fb = [fb[i] for i in order_route(units[1].base_xy, [p for _, p, *_ in fb])]
+    split = split_floor(floor, [u.base_xy for u in units])
+    split = [[s[i] for i in order_route(u.base_xy, [p for _, p, *_ in s])] for u, s in zip(units, split)]
     crane_st = [crane_st[i] for i in order_route(crane.pos[:2], [p for _, p, *_ in crane_st])]
     travel_z = crane_views(model, crane)[1] if crane_st else None
     say(f"plan:   {len(floor)} floor + {len(crane_st)} crane scanner stations from {pinfo['candidates']} "
@@ -139,12 +141,12 @@ def run(object_stl: Path, out: Path, run_dir: Path, seed: int = 0, verbose=True,
         f"({100 * pinfo['coverable']:.0f}% seeable from any candidate)")
 
     if hooks.get("on_plan"):
-        hooks["on_plan"](1, [(u.name, p, r) for u, st in zip(units, (fa, fb)) for _, p, _, r in st] +
+        hooks["on_plan"](1, [(u.name, p, r) for u, st in zip(units, split) for _, p, _, r in st] +
                          [("crane", p, r) for _, p, _, r in crane_st])
     phase("scan", "Scanning: two ground units + crane head (Leica RTC360)")
     caps, stats = [], {}
     hook = hooks.get("on_ground")
-    for u, st in zip(units, (fa, fb)):
+    for u, st in zip(units, split):
         c, sk = scan_floor(u, st, grid, roi, on_capture=(lambda *a, _n=u.name, **k: hook(_n, *a, **k)) if hook else None,
                            on_move=hooks.get("on_move"))
         caps += c
@@ -160,17 +162,17 @@ def run(object_stl: Path, out: Path, run_dir: Path, seed: int = 0, verbose=True,
     g_reach = FloorGrid(hmap, planner.obstacles, units[0], known=lambda xy, top: planner.column_known(xy, top, 0.3))
     planner.reach = (g_reach, g_reach.reachable([u.base_xy for u in units]))
     # round 2 gets at most ~6 min of extra work per ground unit (time is scored too)
-    st2, pinfo2 = planner.plan(only="floor", budget_s=2 * 360.0)
+    st2, pinfo2 = planner.plan(only="floor", budget_s=len(units) * 360.0)
     if not st2:
         say(f"plan 2: no further reachable station ({carved:,} voxels carved free by the first scans)")
     if st2:
-        fa2, fb2 = split_floor(st2, [units[0].base_xy, units[1].base_xy])
+        split2 = split_floor(st2, [u.base_xy for u in units])
         grid2 = g_reach
         say(f"plan 2: {len(st2)} more floor stations for the {left} targets still unscanned "
             f"({carved:,} voxels carved free by the first scans)")
         if hooks.get("on_plan"):
-            hooks["on_plan"](2, [(u.name, p, r) for u, st in zip(units, (fa2, fb2)) for _, p, _, r in st])
-        for u, st in zip(units, (fa2, fb2)):
+            hooks["on_plan"](2, [(u.name, p, r) for u, st in zip(units, split2) for _, p, _, r in st])
+        for u, st in zip(units, split2):
             st = [st[i] for i in order_route(u.base_xy, [p for _, p, *_ in st])]
             c, sk = scan_floor(u, st, grid2, roi, on_capture=(lambda *a, _n=u.name, **k: hook(_n, *a, **k)) if hook else None,
                                on_move=hooks.get("on_move"))
@@ -183,9 +185,10 @@ def run(object_stl: Path, out: Path, run_dir: Path, seed: int = 0, verbose=True,
     for name, (n, planned, sk) in stats.items():
         say(f"scan:   {name}: {n} scans of {planned} planned; skipped {sk}")
     t_end = max(a.agent.t for a in units + [crane])
-    ncol = sum(sk.get("collision", 0) for _, _, sk in stats.values()) + patrol_collisions
-    say(f"time:   {t_end / 60:.1f} min simulated (ground {units[0].agent.t / 60:.1f} / "
-        f"{units[1].agent.t / 60:.1f}, crane {crane.agent.t / 60:.1f}); collisions {ncol}")
+    unit_hits = check_units_clear(units, log)      # simulator: ground unit vs ground unit (rule 17)
+    ncol = sum(sk.get("collision", 0) for _, _, sk in stats.values()) + patrol_collisions + len(unit_hits)
+    say(f"time:   {t_end / 60:.1f} min simulated (ground {' / '.join(f'{u.agent.t / 60:.1f}' for u in units)}, "
+        f"crane {crane.agent.t / 60:.1f}); collisions {ncol}")
 
     phase("register", "Registering scans to the hangar and to each other (ICP)")
     n1 = len(ground_caps)                          # phase-1 ground scans are already aligned
@@ -213,6 +216,8 @@ def main():
     p.add_argument("--out", type=Path, default=Path("scan.ply"), help="output point cloud (.ply)")
     p.add_argument("--run-dir", type=Path, default=Path("runs") / time.strftime("%Y%m%d-%H%M%S"))
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--ground-units", type=int, default=2, choices=(1, 2),
+                   help="ground units with a scanner (2 = 3-scanner design, 1 = 2-scanner design)")
     p.add_argument("--check", action="store_true", help="only validate config and hangar map")
     p.add_argument("--replay", action="store_true", help="also write run-dir/replay.jsonl for the web viewer")
     args = p.parse_args()
@@ -232,7 +237,7 @@ def main():
         from web.replay import Recorder
         rec = Recorder(args.run_dir / "replay.jsonl", seed=args.seed)
     hooks = {**rec.hooks(), "on_log": rec.attach_log} if rec else None
-    result = run(args.object, args.out, args.run_dir, args.seed, hooks=hooks)
+    result = run(args.object, args.out, args.run_dir, args.seed, hooks=hooks, ground_units=args.ground_units)
     (args.run_dir / "result.json").write_text(json.dumps(result, indent=2))
     if rec:
         rec.close(result)
