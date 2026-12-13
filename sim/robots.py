@@ -41,6 +41,9 @@ class GroundUnit:
         world.install_mobile(self.scanner, scanner_cfg_id)
         sc = world.sensor_cfgs[scanner_cfg_id]
         self.scan_time = sc["capture_time_s"]
+        # RTC360 battery (rule 3): its own pair of GEB361s; at 15% the pair is hot-swapped for
+        # the charged spare pair of the kit (60 s) and goes on the charger (charge_time_h).
+        self.scanner_battery = Battery(sc["battery"]["runtime_h"], sc["battery"]["charge_time_h"])
         # resolution setting (mm @ 10 m) -> scan time (s), imaging off
         self.scan_times = {int(k): float(v) for k, v in sc.get("resolution_settings_s", {6: self.scan_time}).items()}
         amr, lift = robots_cfg["amr"], robots_cfg["lift_column"]
@@ -206,7 +209,11 @@ class GroundUnit:
         true_T = self.scanner_T(self.true_base, self.lift_ext)
         est_T = self.scanner_T(self._base_T(self.base_xy, self.base_yaw, z=0.0), self.lift_ext)
         pts = self.world.capture_mobile(self.scanner, true_T, roi=roi, keep_range=KEEP_RANGE[res], resolution_mm=res)
+        if self.scanner_battery.needs_charge:
+            self.agent.spend(60.0, "battery_swap", device="RTC360")
+            self.scanner_battery.level = 1.0
         self.agent.spend(self.scan_times[res], "scan", n=len(pts), res_mm=res)
+        self.scanner_battery.drain(self.scan_times[res])
         self.scans += 1
         self.set_lift(0.0)                 # lower before driving (tip-over margin)
         return pts, est_T

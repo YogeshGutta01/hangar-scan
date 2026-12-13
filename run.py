@@ -105,8 +105,9 @@ def run(object_stl: Path, out: Path, run_dir: Path, seed: int = 0, verbose=True,
     how = "overview lidars"
     patrol_collisions = 0
     if model is None:
-        say("search: overview lidars see nothing -> floor patrol with both ground units")
-        phase("patrol", "Search: floor patrol with both ground units")
+        who = "both ground units" if len(units) == 2 else "the ground unit"
+        say(f"search: overview lidars see nothing -> floor patrol with {who}")
+        phase("patrol", f"Search: floor patrol with {who}")
         model, info = patrol(units, hmap, on_step=hooks.get("on_patrol"))
         how = f"floor patrol ({info['frames']} depth frames)"
         patrol_collisions = info["collisions"]
@@ -143,7 +144,8 @@ def run(object_stl: Path, out: Path, run_dir: Path, seed: int = 0, verbose=True,
     if hooks.get("on_plan"):
         hooks["on_plan"](1, [(u.name, p, r) for u, st in zip(units, split) for _, p, _, r in st] +
                          [("crane", p, r) for _, p, _, r in crane_st])
-    phase("scan", "Scanning: two ground units + crane head (Leica RTC360)")
+    phase("scan", ("Scanning: two ground units + crane head (Leica RTC360)" if len(units) == 2
+                   else "Scanning: one ground unit + crane head (Leica RTC360)"))
     caps, stats = [], {}
     hook = hooks.get("on_ground")
     for u, st in zip(units, split):

@@ -13,7 +13,7 @@ from sim.robots import KEEP_RANGE
 import trimesh
 from scipy.spatial.transform import Rotation as R
 
-from sim.clock import Agent, move_time
+from sim.clock import Agent, Battery, move_time
 from sim.truth.collision import CollisionChecker
 
 HEAD_SIZE = (0.6, 0.6, 0.7)      # fabricated head frame (m); scanner optical centre 0.12 m above its underside
@@ -35,6 +35,9 @@ class CraneHead:
         world.install_mobile(self.scanner, scanner_cfg_id)
         sc = world.sensor_cfgs[scanner_cfg_id]
         self.scan_time = sc["capture_time_s"]
+        # RTC360 battery (rule 3): its own pair of GEB361s; at 15% the pair is hot-swapped for
+        # the charged spare pair of the kit (60 s) and goes on the charger (charge_time_h).
+        self.scanner_battery = Battery(sc["battery"]["runtime_h"], sc["battery"]["charge_time_h"])
         # resolution setting (mm @ 10 m) -> scan time (s), imaging off
         self.scan_times = {int(k): float(v) for k, v in sc.get("resolution_settings_s", {6: self.scan_time}).items()}
         self.v = np.array([c["bridge_speed_mps"], c["trolley_speed_mps"], c["hoist_speed_mps"]])
@@ -90,6 +93,10 @@ class CraneHead:
         true[:3, :3] = E @ cmd[:3, :3]
         true[:3, 3] += (self.rng.normal(0, sxy), self.rng.normal(0, sxy), self.rng.normal(0, sz))
         pts = self.world.capture_mobile(self.scanner, true, roi=roi, keep_range=KEEP_RANGE[res], resolution_mm=res)
+        if self.scanner_battery.needs_charge:
+            self.agent.spend(60.0, "battery_swap", device="RTC360")
+            self.scanner_battery.level = 1.0
         self.agent.spend(self.scan_times[res], "scan", n=len(pts), res_mm=res)
+        self.scanner_battery.drain(self.scan_times[res])
         self.scans += 1
         return pts, cmd

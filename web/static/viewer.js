@@ -214,8 +214,35 @@ function makeGroundUnit() {
   const stripe = rounded(1.352, 0.912, 0.03, 0.08, MAT.mirTrim); stripe.position.z = 0.08; g.add(stripe);
   const lift = makeLiftKit(); lift.position.z = 0.322; g.add(lift);
   const sc = makeRTC360(); g.add(sc);
-  g.userData = { lift, sc, set(ext) { sc.position.z = 0.322 + lift.userData.set(ext) + 0.135; } };
+  const fov = makeAmrSensorFov(); g.add(fov);
+  g.userData = { lift, sc, fov, set(ext) { sc.position.z = 0.322 + lift.userData.set(ext) + 0.135; } };
   g.userData.set(0);
+  return g;
+}
+function makeAmrSensorFov() {
+  // MiR600 built-in sensors (config/sensors.yaml): two SICK microScan3 safety lidars at
+  // opposite corners, 275 deg fan, 4 m protective field; two RealSense D435 at the front,
+  // 87 x 58 deg, drawn to 3 m (mounts as in sim/robots.py D435_MOUNTS).
+  const g = new THREE.Group(); g.visible = false;
+  const mat = new THREE.LineBasicMaterial({ color: 0x9fd3ff, transparent: true, opacity: 0.45 });
+  for (const [x, y, dir] of [[0.675, 0.455, 45], [-0.675, -0.455, 225]]) {
+    const pts = [new THREE.Vector3(0, 0, 0)];
+    for (let k = 0; k <= 55; k++) {
+      const a = THREE.MathUtils.degToRad(dir - 137.5 + 275 * k / 55);
+      pts.push(new THREE.Vector3(4 * Math.cos(a), 4 * Math.sin(a), 0));
+    }
+    pts.push(new THREE.Vector3(0, 0, 0));
+    const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), mat); l.position.set(x, y, 0.2); g.add(l);
+  }
+  const h = Math.tan(THREE.MathUtils.degToRad(43.5)), v = Math.tan(THREE.MathUtils.degToRad(29)), L = 3;
+  for (const [y, yaw] of [[0.40, 20], [-0.40, -20]]) {
+    const c = [[1, h, v], [1, -h, v], [1, -h, -v], [1, h, -v]].map(([a, b, d]) => new THREE.Vector3(a * L, b * L, d * L));
+    const seg = [];
+    for (let k = 0; k < 4; k++) seg.push(new THREE.Vector3(), c[k], c[k], c[(k + 1) % 4]);
+    const f = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(seg), mat);
+    f.rotation.set(0, THREE.MathUtils.degToRad(25), THREE.MathUtils.degToRad(yaw), "ZYX");
+    f.position.set(0.68, y, 0.30); g.add(f);
+  }
   return g;
 }
 function makeCraneHead() {
@@ -441,6 +468,7 @@ function step(dtReal) {
     }
     a.fov.visible = scanning && $("l-robots").checked;
     for (const f of overviewFov) f.visible = $("l-ovfov").checked;
+    if (!a.crane) a.body.userData.fov.visible = $("l-amrfov").checked;
     if (scanning) {
       const r = (nx.res || 6) === 3 ? 18 : 9;
       a.fov.scale.setScalar(r);
