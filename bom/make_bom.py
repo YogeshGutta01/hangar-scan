@@ -41,7 +41,7 @@ def pdf(path=HERE / f"bom{SUFFIX}.pdf"):
              Paragraph(INTRO +
                        "Every scan is registered to the known hangar walls and floor, so no trackers or fiducials are needed. "
                        "Prices are USD estimates from public sources, not quotes. Integration labour is excluded. "
-                       "Notes give the justification for each premium item; the write-up follows the table. "
+                       "Notes give the justification for each premium item; assumptions, exclusions and the system write-up follow the table. "
                        f"Date: {datetime.date.today()}.", s),
              Spacer(1, 6),
              Table([["POINT ESTIMATE", "RANGE", "LINE ITEMS", "NO PUBLIC PRICE"],
@@ -52,9 +52,18 @@ def pdf(path=HERE / f"bom{SUFFIX}.pdf"):
     data = [[Paragraph(h, b) for h in ["ITEM", "MAKE AND MODEL", "QTY", "UNIT PRICE", "EXTENDED", "BASIS", "SOURCE", "NOTES"]]]
     style = [("GRID", (0, 0), (-1, -1), 0.25, colors.grey), ("VALIGN", (0, 0), (-1, -1), "TOP"),
              ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#e8e8e8"))]
+    def subtotal(grp):
+        gr = [r for r in rows if r["group"] == grp]
+        tot = sum(int(r["qty"]) * float(r["unit"]) for r in gr)
+        lo_ = sum(int(r["qty"]) * float(r["unit_low"]) for r in gr)
+        hi_ = sum(int(r["qty"]) * float(r["unit_high"]) for r in gr)
+        data.append([Paragraph(f"Subtotal, {grp.lower()}", b), "", "", "", money(tot), "", "",
+                     Paragraph(f"Range {money(lo_)} to {money(hi_)}", s)])
     g = None
     for r in rows:
         if r["group"] != g:
+            if g is not None:
+                subtotal(g)
             g = r["group"]
             data.append([Paragraph(g, b)] + [""] * 7)
             style += [("SPAN", (0, len(data) - 1), (-1, len(data) - 1)),
@@ -63,14 +72,21 @@ def pdf(path=HERE / f"bom{SUFFIX}.pdf"):
         price = money(u) if l == h else f"{money(u)}<br/>{money(l)} to {money(h)}"
         data.append([Paragraph(r["item"], s), Paragraph(r["make_model"], s), q, Paragraph(price, s),
                      money(q * u), Paragraph(r["basis"], s), Paragraph(r["source"], s), Paragraph(r["notes"], s)])
+    subtotal(g)
     data.append([Paragraph("TOTAL", b), "", "", "", money(pt), "", "", Paragraph(f"Range {money(lo)} to {money(hi)}", s)])
     t = Table(data, colWidths=[85, 110, 28, 90, 65, 60, 110, 560], repeatRows=1)
     t.setStyle(TableStyle(style + [("FONTSIZE", (0, 0), (-1, -1), 7.5)]))
     story.append(t)
-    wu = HERE / f"writeup{SUFFIX}.md"
-    if wu.exists():
+    for wu in (HERE / "assumptions.md", HERE / f"writeup{SUFFIX}.md"):
+        if not wu.exists():
+            continue
         story.append(Spacer(1, 12))
         for para in wu.read_text().split("\n\n"):
+            if para.lstrip().startswith("- "):                    # markdown bullet list
+                items = [l.strip()[2:] for l in para.strip().splitlines()]
+                story.append(Paragraph("<br/>".join("&bull; " + i for i in items),
+                                       ParagraphStyle("w", parent=s, fontSize=9, leading=12)))
+                continue
             if para.lstrip().startswith("|"):                     # markdown table
                 lines = [l for l in para.strip().splitlines() if not set(l) <= set("|- ")]
                 cells = [[c.strip() for c in l.strip().strip("|").split("|")] for l in lines]
@@ -80,7 +96,7 @@ def pdf(path=HERE / f"bom{SUFFIX}.pdf"):
                                         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#e8e8e8"))]))
                 story += [wt, Spacer(1, 6)]
                 continue
-            st = ss["Heading2"] if para.startswith("#") else ParagraphStyle("w", parent=s, fontSize=9, leading=12)
+            st = (ss["Heading1"] if para.startswith("# ") else ss["Heading2"]) if para.startswith("#") else ParagraphStyle("w", parent=s, fontSize=9, leading=12)
             story.append(Paragraph(para.lstrip("# ").replace("\n", " "), st))
     SimpleDocTemplate(str(path), pagesize=landscape(A3), leftMargin=24, rightMargin=24,
                       topMargin=24, bottomMargin=24).build(story)
