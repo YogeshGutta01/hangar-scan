@@ -7,7 +7,7 @@ them, i.e. surface that is there but not seen yet) and the hangar map. Nothing e
 2. Candidates:
    * floor: a 2.5 m grid around the object, scanner at the lowest and highest lift
      position, wherever the unit (incl. the raised column) clears everything sensed;
-   * crane: a 4 m grid over the object, scanner 2 m above the highest thing below it.
+   * crane: a 4 m grid over the object, head at its highest allowed height (no hoisting).
 3. Visibility: a ray from the candidate to each target against the hangar + the coarse
    model (occupied and unknown voxels block the view). A target counts as covered only
    within the range where the chosen resolution setting keeps the point spacing near 3 mm
@@ -145,10 +145,14 @@ class StationPlanner:
                         out.append(("floor", np.array([x, y, z_hi]), self.unit.stroke))
         return out
 
-    def crane_candidates(self, step=4.0, pad=4.0, above=2.0):
+    def crane_candidates(self, step=4.0, pad=4.0, clear=1.5):
+        """The crane head stays at its highest allowed height (no hoisting between stations:
+        the hoist is the slowest axis, ~0.08 m/s) and moves on bridge + trolley only. A spot
+        is used if everything sensed below it is at least `clear` lower."""
         if self.crane is None:
             return []
         lo, hi = self.model.aabb_min[:2] - pad, self.model.aabb_max[:2] + pad
+        z = self.crane.max_z
         out = []
         for x in np.arange(lo[0], hi[0] + 1e-6, step):
             for y in np.arange(lo[1], hi[1] + 1e-6, step):
@@ -159,8 +163,7 @@ class StationPlanner:
                     p = self.obstacles[near] if near else np.zeros((0, 3))
                     p = p[np.hypot(p[:, 0] - x, p[:, 1] - y) < 1.0]
                     top = p[:, 2].max() if len(p) else 0.0
-                z = min(top + above, self.crane.max_z)
-                if z - top < 1.5 or not self.crane.can_reach((x, y, z)):
+                if z - top < clear or not self.crane.can_reach((x, y, z)):
                     continue
                 q = np.array([[x, y, z], [x, y, z + 0.6]])
                 if (self.hmap.distance_to_structure(q) > 1.0).all():

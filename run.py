@@ -46,7 +46,7 @@ def _roi_points(caps, roi, per_scan=400_000):
 
 def run(object_stl: Path, out: Path, run_dir: Path, seed: int = 0, verbose=True, hooks=None):
     """hooks (optional, for viewers): dict with any of
-    on_patrol(unit_index, xy, yaw, t, new_points), on_found(model), on_trackers(spots_xy),
+    on_patrol(unit_index, xy, yaw, t, new_points), on_found(model), on_plan(round, stations),
     on_ground(unit_name, points_cam, est_T, xy, yaw, t), on_crane(points_cam, est_T, xyz, t),
     on_phase(name, label), on_log(run_log) (see web/replay.py)."""
     import numpy as np
@@ -132,12 +132,15 @@ def run(object_stl: Path, out: Path, run_dir: Path, seed: int = 0, verbose=True,
         f"candidates; they see {100 * pinfo['seen']:.0f}% of {pinfo['targets']} surface targets "
         f"({100 * pinfo['coverable']:.0f}% seeable from any candidate)")
 
+    if hooks.get("on_plan"):
+        hooks["on_plan"](1, [(u.name, p, r) for u, st in zip(units, (fa, fb)) for _, p, _, r in st] +
+                         [("crane", p, r) for _, p, _, r in crane_st])
     phase("scan", "Scanning: two ground units + crane head (Leica RTC360)")
     grid = FloorGrid(hmap, planner.obstacles, units[0], known=planner.column_known)
     caps, stats = [], {}
     hook = hooks.get("on_ground")
     for u, st in zip(units, (fa, fb)):
-        c, sk = scan_floor(u, st, grid, roi, on_capture=(lambda *a, _n=u.name: hook(_n, *a)) if hook else None,
+        c, sk = scan_floor(u, st, grid, roi, on_capture=(lambda *a, _n=u.name, **k: hook(_n, *a, **k)) if hook else None,
                            on_move=hooks.get("on_move"))
         caps += c
         stats[u.name] = (len(c), len(st), sk)
@@ -153,9 +156,11 @@ def run(object_stl: Path, out: Path, run_dir: Path, seed: int = 0, verbose=True,
         fa2, fb2 = split_floor(st2, [units[0].base_xy, units[1].base_xy])
         grid2 = FloorGrid(hmap, planner.obstacles, units[0], known=planner.column_known)
         say(f"plan 2: {len(st2)} more floor stations for the {left} targets still unscanned")
+        if hooks.get("on_plan"):
+            hooks["on_plan"](2, [(u.name, p, r) for u, st in zip(units, (fa2, fb2)) for _, p, _, r in st])
         for u, st in zip(units, (fa2, fb2)):
             st = [st[i] for i in order_route(u.base_xy, [p for _, p, *_ in st])]
-            c, sk = scan_floor(u, st, grid2, roi, on_capture=(lambda *a, _n=u.name: hook(_n, *a)) if hook else None,
+            c, sk = scan_floor(u, st, grid2, roi, on_capture=(lambda *a, _n=u.name, **k: hook(_n, *a, **k)) if hook else None,
                                on_move=hooks.get("on_move"))
             caps += c
             n0, p0, sk0 = stats[u.name]

@@ -189,8 +189,11 @@ let box = null;
 const events = [];             // sorted by t (applied in this order)
 let ai = 0;                    // events[0..ai) are applied
 let clock = 0, playing = true, eof = false, tMax = 0, dirtyAll = false, result = null, finalState = null;
-const stats = { captures: 0, collisions: 0, phase: "Connecting…" };
-const ORDER = { phase: 0, found: 1, trackers: 2, patrol: 3, capture: 3, collision: 4, result: 5 };
+const stats = { captures: 0, collisions: 0, phase: "Connecting…", planned: 0, caption: "" };
+const ORDER = { phase: 0, found: 1, plan: 2, trackers: 2, patrol: 3, capture: 3, collision: 4, result: 5 };
+const NAMES = { ground_1: "Ground unit 1", ground_2: "Ground unit 2", crane: "Crane head" };
+const stationGroup = new THREE.Group(); scene.add(stationGroup);
+const stationMarks = [];
 
 function ingest(lines) {
   const batch = [];
@@ -219,7 +222,7 @@ function ingest(lines) {
 
 function apply(e) {
   switch (e.e) {
-    case "phase": stats.phase = e.label; break;
+    case "phase": stats.phase = e.label; stats.caption = e.label; break;
     case "found": {
       const [x0, y0, z0] = e.min, [x1, y1, z1] = e.max;
       zLo = Math.max(0, z0 - 0.05); zHi = Math.max(zLo + 0.3, z1 + 0.05);
@@ -241,10 +244,36 @@ function apply(e) {
         trackerGroup.add(m, leg);
       }
       break;
-    case "patrol": if (e.pts.length) hits.add(e.pts); break;
-    case "capture": scan.add(e.pts, pointColor, e.kind === "crane" ? 2 : 1); stats.captures++; agents[e.agent].lastCap = e; break;
+    case "plan": {
+      stats.planned += e.stations.length;
+      for (const s of e.stations) {
+        const crane = s.agent === "crane";
+        const m = new THREE.Mesh(new THREE.TorusGeometry(0.45, 0.05, 6, 24),
+          new THREE.MeshBasicMaterial({ color: crane ? BLUE : ORANGE, transparent: true, opacity: 0.55 }));
+        m.position.set(s.xyz[0], s.xyz[1], crane ? s.xyz[2] + 0.6 : 0.03);
+        m.userData = s;
+        stationGroup.add(m); stationMarks.push(m);
+      }
+      stats.caption = `Plan ${e.round === 2 ? "round 2 (under the aircraft, now that the first scans saw it)" : "round 1 (from the overview-lidar model)"}: ${e.stations.length} scanner stations`;
+      break;
+    }
+    case "patrol":
+      if (e.pts.length) hits.add(e.pts);
+      stats.caption = stats.phase.startsWith("Search") || stats.phase.startsWith("Floor") ? `${NAMES[e.agent] || e.agent} patrolling the floor` : `${NAMES[e.agent] || e.agent} driving to its next station`;
+      break;
+    case "capture": {
+      scan.add(e.pts, pointColor, e.kind === "crane" ? 2 : 1); stats.captures++; agents[e.agent].lastCap = e;
+      const b = e.base;
+      for (const m of stationMarks) {
+        const s = m.userData;
+        if (!m.userData.done && s.agent === e.agent && Math.hypot(s.xyz[0] - b[0], s.xyz[1] - b[1]) < 0.1) { m.userData.done = true; m.material.opacity = 1; m.material.color.set(GREEN); break; }
+      }
+      stats.caption = `${NAMES[e.agent] || e.agent} finished a Leica RTC360 scan at (${b[0].toFixed(1)}, ${b[1].toFixed(1)}${e.kind === "crane" ? ", " + b[2].toFixed(1) : ""}) m, ${e.res || 6} mm @ 10 m setting`;
+      break;
+    }
     case "collision": {
       stats.collisions++;
+      stats.caption = `Contact detected and logged: ${e.body} with ${e.with}`;
       const s = new THREE.Mesh(new THREE.SphereGeometry(0.3, 16, 12), new THREE.MeshBasicMaterial({ color: RED }));
       if (e.point) s.position.set(...e.point);
       collGroup.add(s);
@@ -256,7 +285,8 @@ function apply(e) {
 function resetScene() {
   scan.reset(); hits.reset(); collGroup.clear(); trackerGroup.clear(); trackers = [];
   if (box) { scene.remove(box); box = null; }
-  stats.captures = 0; stats.collisions = 0; stats.phase = "Starting";
+  stats.captures = 0; stats.collisions = 0; stats.phase = "Starting"; stats.planned = 0; stats.caption = "";
+  stationGroup.clear(); stationMarks.length = 0;
   for (const a of Object.values(agents)) a.lastCap = null;
   ai = 0;
 }
@@ -318,7 +348,8 @@ function step(dtReal) {
   $("clock").textContent = (clock / 60).toFixed(1) + " / " + (tMax / 60).toFixed(1) + " min";
   if (!scrubbing) $("scrub").value = tMax ? Math.round(1000 * clock / tMax) : 0;
   $("phase").textContent = stats.phase;
-  $("stats").innerHTML = `simulated time <b>${(clock / 60).toFixed(1)} min</b> · captures <b>${stats.captures}</b> · points shown <b>${(scan.n + hits.n).toLocaleString()}</b> · collisions <b style="color:${stats.collisions ? "#ff4d4d" : "inherit"}">${stats.collisions}</b>`;
+  $("stats").innerHTML = `simulated time <b>${(clock / 60).toFixed(1)} min</b> · scans <b>${stats.captures}${stats.planned ? " / " + stats.planned : ""}</b> · points shown <b>${(scan.n + hits.n).toLocaleString()}</b> · speed <b>${speed}×</b> · collisions <b style="color:${stats.collisions ? "#ff4d4d" : "inherit"}">${stats.collisions}</b>`;
+  $("caption").textContent = stats.caption;
   const done = eof && ai >= events.length;
   $("badge").textContent = eof ? (finalState === "failed" ? "failed" : "replay") : "live";
   $("badge").className = "badge" + (eof ? "" : " live");

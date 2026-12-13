@@ -94,8 +94,10 @@ def _in_box(world_pts, roi):
 
 def _hook_points(pts, T, roi, n=20000, rng=np.random.default_rng(0)):
     """Points inside the region of interest (world frame, estimated pose) for the viewer."""
+    if len(pts) > 40 * n:
+        pts = pts[rng.integers(0, len(pts), 40 * n)]
     w = pts @ T[:3, :3].T + T[:3, 3]
-    w = w[_in_box(w, roi)]
+    w = w[_in_box(w, roi) & (w[:, 2] > 0.05)]           # drop the floor (hangar map: z = 0)
     if len(w) > n:
         w = w[rng.choice(len(w), n, replace=False)]
     return (w - T[:3, 3]) @ T[:3, :3]                  # back to sensor frame for the hook
@@ -129,7 +131,7 @@ def scan_floor(unit, stations, grid, roi, on_capture=None, on_move=None):
         pts, est_T = r
         caps.append((compact(pts), est_T, "odometry"))
         if on_capture is not None:
-            on_capture(_hook_points(pts, est_T, roi), est_T, unit.base_xy, unit.base_yaw, unit.agent.t)
+            on_capture(_hook_points(pts, est_T, roi), est_T, unit.base_xy, unit.base_yaw, unit.agent.t, res=res)
     return caps, skipped
 
 
@@ -142,5 +144,5 @@ def scan_crane(crane, stations, travel_z, roi, on_capture=None):
         pts, est_T = crane.scan(roi=roi, res=res)
         caps.append((compact(pts), est_T, "crane_encoders"))
         if on_capture is not None:
-            on_capture(_hook_points(pts, est_T, roi), est_T, p, crane.agent.t)
+            on_capture(_hook_points(pts, est_T, roi), est_T, p, crane.agent.t, res=res)
     return caps, skipped

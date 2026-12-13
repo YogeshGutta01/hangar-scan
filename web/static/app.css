@@ -33,7 +33,7 @@ th { color: var(--muted); font-weight: 500; }
 /* viewer */
 .viewer { overflow: hidden; }
 #c { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
-.hud { position: fixed; left: 14px; top: 12px; max-width: 520px; pointer-events: none; }
+.hud { position: fixed; left: 14px; top: 12px; max-width: 640px; pointer-events: none; }
 .hud h1 { font-size: 18px; margin: 0; }
 .hud .phase { font-size: 15px; color: var(--acc); margin: 4px 0; }
 .hud .stats { font-size: 13px; color: var(--muted); }
@@ -55,3 +55,5 @@ th { color: var(--muted); font-weight: 500; }
 .seg { display: inline-flex; border-radius: 6px; overflow: hidden; }
 .seg button { border-radius: 0; background: #2a323c; color: var(--fg); }
 .seg button.on { background: var(--acc); color: #111; }
+.caption { position: fixed; left: 50%; transform: translateX(-50%); bottom: 64px; max-width: 70vw; text-align: center; background: #0f1317e6; border-radius: 8px; padding: 8px 16px; font-size: 15px; pointer-events: none; }
+.caption:empty { display: none; }

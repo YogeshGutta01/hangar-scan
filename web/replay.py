@@ -8,8 +8,9 @@ Event kinds (all carry "t", simulated seconds, except "phase" and "result"):
   phase    {name, label}                    pipeline stage changed
   patrol   {agent, xy, yaw, pts}            one floor-patrol step (pts: change hits)
   found    {min, max}                       coarse bounding box of the object
-  trackers {xy}                             laser tracker spots (stands at 1.6 m)
-  capture  {agent, kind, base, cam, pts}    one area-camera capture
+  plan     {round, stations:[{agent,xyz,res}]} scanner stations planned (round 1 or 2)
+  patrol   (also used for every driving step of the ground units, pts empty)
+  capture  {agent, kind, base, cam, res, n, pts} one laser scan (pts thinned for the browser)
   collision{agent, body, with, point}       logged contact (should never happen)
   result   {...}                            final summary from run()
 """
@@ -19,7 +20,7 @@ from pathlib import Path
 
 import numpy as np
 
-PTS_PER_CAPTURE = 1200
+PTS_PER_CAPTURE = 15000
 PTS_PER_PATROL = 80
 
 
@@ -64,23 +65,29 @@ class Recorder:
         self.write("found", t=round(self.t_last, 2), min=np.round(model.aabb_min, 3).tolist(),
                    max=np.round(model.aabb_max, 3).tolist())
 
-    def on_trackers(self, spots):
-        self.write("trackers", t=round(self.t_last, 2), xy=np.round(np.asarray(spots), 3).tolist())
+    def on_plan(self, rnd, stations):
+        self.write("plan", t=round(self.t_last, 2), round=rnd,
+                   stations=[{"agent": a, "xyz": np.round(np.asarray(p, float), 2).tolist(), "res": int(r)}
+                             for a, p, r in stations])
 
-    def on_ground(self, name, pts_cam, est_T, xy, yaw, t):
-        self.write("capture", t=self._t(t), agent=name, kind="ground",
+    def on_move(self, name, xy, yaw, t):
+        self.write("patrol", t=self._t(t), agent=name, xy=np.round(np.asarray(xy, float), 3).tolist(),
+                   yaw=round(float(yaw), 4), pts=[])
+
+    def on_ground(self, name, pts_cam, est_T, xy, yaw, t, res=6):
+        self.write("capture", t=self._t(t), agent=name, kind="ground", res=res,
                    base=[round(float(xy[0]), 3), round(float(xy[1]), 3), round(float(yaw), 4)],
                    cam=np.round(est_T[:3, :4], 4).ravel().tolist(),
                    pts=_pts(_world(est_T, pts_cam), PTS_PER_CAPTURE, self.rng))
 
-    def on_crane(self, pts_cam, est_T, xyz, t):
-        self.write("capture", t=self._t(t), agent="crane", kind="crane",
+    def on_crane(self, pts_cam, est_T, xyz, t, res=6):
+        self.write("capture", t=self._t(t), agent="crane", kind="crane", res=res,
                    base=np.round(np.asarray(xyz, float), 3).tolist(),
                    cam=np.round(est_T[:3, :4], 4).ravel().tolist(),
                    pts=_pts(_world(est_T, pts_cam), PTS_PER_CAPTURE, self.rng))
 
     def hooks(self):
-        return {"on_patrol": self.on_patrol, "on_found": self.on_found, "on_trackers": self.on_trackers,
+        return {"on_patrol": self.on_patrol, "on_found": self.on_found, "on_plan": self.on_plan, "on_move": self.on_move,
                 "on_ground": self.on_ground, "on_crane": self.on_crane, "on_phase": self.phase}
 
     def attach_log(self, log):

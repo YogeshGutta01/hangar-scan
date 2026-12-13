@@ -20,8 +20,13 @@ def compact(pts, voxel=0.003):
     so an aircraft's thousands of captures do not have to fit in RAM."""
     if len(pts) == 0:
         return np.zeros((0, 3), np.float32)
-    pc = o3d.geometry.PointCloud(o3d.utility.Vector3dVector(pts)).voxel_down_sample(voxel)
-    out = np.asarray(pc.points, dtype=np.float32)
+    parts = []
+    for i in range(0, len(pts), 4_000_000):          # chunks: a 3 mm scan can hold 50 M+ points
+        c = np.asarray(pts[i:i + 4_000_000], np.float64)
+        pc = o3d.geometry.PointCloud(o3d.utility.Vector3dVector(c)).voxel_down_sample(voxel)
+        parts.append(np.asarray(pc.points, dtype=np.float32))
+    out = np.vstack(parts)
+    del parts
     if SPILL_DIR is None:
         return out
     Path(SPILL_DIR).mkdir(parents=True, exist_ok=True)
@@ -57,34 +62,45 @@ def stitch(captures, hmap, out, structure_margin=0.05, voxel=0.003, tile=2.0, ro
     if roi is not None:          # keep the object region only (a laser scan also holds the whole hangar)
         cropped = []
         for p, T in caps:
-            w = transform(T, np.asarray(p, np.float64))
-            w = w[np.all((w >= roi[0]) & (w <= roi[1]), axis=1)]
+            keep = []
+            for i in range(0, len(p), 5_000_000):
+                w = transform(T, np.asarray(p[i:i + 5_000_000], np.float64))
+                keep.append(w[np.all((w >= roi[0]) & (w <= roi[1]), axis=1)].astype(np.float32))
+            w = np.vstack(keep)
+            del keep
             if len(w):
-                cropped.append((_spill(w.astype(np.float32)), np.eye(4)))
+                cropped.append((_spill(w), np.eye(4)))
         caps = cropped
     out = Path(out)
     body = out.with_suffix(out.suffix + ".body")
     n = 0
     if caps:
+        # Bucket every capture's points by 2 m tile once (world frame, sorted by tile key,
+        # spilled to disk); then each tile takes its slice from each capture.
         boxes = [_world_box(p, T) for p, T in caps]
         lo = np.min([b[0] for b in boxes], axis=0)
-        idx = {}
-        for k, (a, b) in enumerate(boxes):
-            i0, i1 = np.floor((a - lo) / tile).astype(int), np.floor((b - lo) / tile).astype(int)
-            for key in itertools.product(*(range(i0[d], i1[d] + 1) for d in range(3))):
-                idx.setdefault(key, []).append(k)
+        hi = np.max([b[1] for b in boxes], axis=0)
+        dims = np.floor((hi - lo) / tile).astype(np.int64) + 1
+        buckets = []
+        for p, T in caps:
+            keys_all, pts_all = [], []
+            for i in range(0, len(p), 5_000_000):
+                w = transform(T, np.asarray(p[i:i + 5_000_000], np.float64))
+                ijk = np.clip(np.floor((w - lo) / tile).astype(np.int64), 0, dims - 1)
+                keys_all.append((ijk[:, 0] * dims[1] + ijk[:, 1]) * dims[2] + ijk[:, 2])
+                pts_all.append(w.astype(np.float32))
+            keys, w = np.concatenate(keys_all), np.vstack(pts_all)
+            del keys_all, pts_all
+            order = np.argsort(keys, kind="stable")
+            keys, w = keys[order], _spill(w[order])
+            uk, start = np.unique(keys, return_index=True)
+            end = np.append(start[1:], len(keys))
+            buckets.append((w, dict(zip(uk.tolist(), zip(start.tolist(), end.tolist())))))
+            del keys, order
+        all_keys = sorted(set().union(*(b[1].keys() for b in buckets)))
         with body.open("wb") as f:
-            for key in sorted(idx):
-                t0 = lo + np.array(key) * tile
-                parts = []
-                for k in idx[key]:
-                    p, T = caps[k]
-                    w = transform(T, np.asarray(p, np.float64))
-                    w = w[np.all((w >= t0) & (w < t0 + tile), axis=1)]
-                    if len(w):
-                        parts.append(w)
-                if not parts:
-                    continue
+            for key in all_keys:
+                parts = [np.asarray(w[b[0]:b[1]], np.float64) for w, d in buckets if (b := d.get(key))]
                 pts = np.vstack(parts)
                 pts = pts[hmap.distance_to_structure(pts) > structure_margin]   # drop floor / walls
                 if len(pts) < 20:
