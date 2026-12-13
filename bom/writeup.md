@@ -1,13 +1,34 @@
-# System write-up (draft)
+# System write-up
 
-The write-up is finished in Step 9, after the scan results are final. This draft records the design choices behind the BOM.
+## Design in one paragraph
 
-Search. Six Livox Mid-360 lidars hang from the 12 m catwalk. They compare live returns with the hangar model to find the object and build a coarse occupancy model. This uses only the hangar STL.
+The system has three layers. Six Livox Mid-360 lidars on the 12 m catwalk watch the whole floor, find the object and build a coarse 10 cm model of it, including which space has never been seen. Three Leica RTC360 terrestrial laser scanners then scan it: two ride MiR600 mobile robots on Ewellix LIFTKIT lift columns (scanner from 1.4 m to 2.8 m), and one hangs upside down under the hangar crane's trolley for the top surfaces. Each scan is registered to the hangar itself (walls, floor, catwalks, crane runways) using the hangar STL, which is the one file the pipeline may read, so no laser trackers, targets or ground-truth poses are needed. The scans are merged tile by tile into one PLY in the hangar frame.
 
-Scan. Two MiR600 ground units, each with a lift and a FANUC CRX-20iA/L holding a Zivid 2+ M130, scan the sides and underside at about 1 m standoff. A Zivid 2+ L110 on the crane sensor head scans the top surfaces.
+## Why laser scanners
 
-Poses. Three Leica AT960 trackers follow a T-Mac on each moving head, giving 6-DoF camera poses without ground truth. ICP refines the stitch.
+The coverage score counts a surface point only when a measured point lies within 3 mm of it. That needs point spacing of about 3 to 5 mm and noise well under 3 mm over the whole object. An area camera on an arm meets this but sees about 1 m² per shot, so a 787 (about 2,100 m² of surface) needs thousands of shots, plus a tracker system to know each camera's pose. One RTC360 setup at its "3 mm at 10 m" setting measures every surface within about 18 m at that spacing, at 2 million points per second, in about 3 minutes. Three scanners working in parallel finish a 787 in under 30 minutes. An earlier version of this design (arm-mounted Zivid cameras and three Leica AT960 trackers) scored 31% at 3 mm on the 787 in 255 minutes. It cost $1.05 M against $0.49 M now.
 
-Cost. Most of the cost is the laser trackers. They are the premium item that makes millimetre stitching possible at hangar scale. Renting them is the cheaper route for a single scan.
+## Autonomy and safety
 
-Sensor count: 6 lidars + 1 + 2 Zivid cameras + 3 trackers + 4 safety lidars + 4 depth cameras built into the MiR600s = 20 of 20.
+Nothing is scripted per object. The stations are planned from what the overview lidars saw: a greedy cover picks the station that adds the most not-yet-covered surface per second of work, at the 3 mm or 6 mm setting, counting a surface only within the range where that setting keeps the spacing near 3 mm. The plan is balanced between the crane and the two ground units. A ground unit drives only through space the sensors have seen empty, and raises its column only where the space above was seen empty. Under an aircraft the overview lidars see little, so a second planning round runs after the first scans: the space they saw through becomes drivable, and the units go under the wings and fuselage. The simulator checks every robot body against the true object and hangar every 0.25 m and at every scan. A contact would be logged and shown in the viewer (rule 17). All runs so far have had zero contacts.
+
+## Realistic tolerances
+
+Sensor noise is set worse than the datasheets: RTC360 range noise is doubled (the datasheet figure is for a white target) and grows at grazing angles. There is also a per-scan range offset (1 mm + 10 ppm) and an 18" angular error. Ground-unit odometry puts a scan 10 to 35 mm off, and the crane encoders a few millimetres plus sway. Registration to the hangar removes these: in simulation the scan poses come out 0.25 mm from the truth on average (worst 0.7 mm).
+
+## Results
+
+| Object | Coverage at 3 mm | At 100 mm | RMS | Time | Collisions |
+| --- | --- | --- | --- | --- | --- |
+| Boeing 787-10 | 73.4% | 94.7% | 1.16 mm | 28.0 min | 0 |
+| Tilted plate, 4.4 m | 94.6% | 100% | 1.02 mm | 15.5 min | 0 |
+
+What is left on the 787 is mostly surface that no floor or crane position can see at 3 mm spacing: deep inside the engine nacelles and gear bays, and surfaces seen only at grazing angles.
+
+## Cost
+
+The total is $492 k (range $373 k to $577 k). The three RTC360s are $288 k of that. They are the premium item, and the Notes column explains why: they replace the arms, cameras and trackers, and they set both the coverage and the time. Used RTC360s sell for $60 k to $75 k, which would bring the total near $0.4 M.
+
+## Sensor count
+
+6 Livox Mid-360 + 3 Leica RTC360 + 4 SICK microScan3 and 4 Intel RealSense D435 (built into the two MiR600s) = 17 of the 20 allowed.

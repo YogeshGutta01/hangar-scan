@@ -3,6 +3,37 @@
 Autonomous multi-robot system that finds an unknown object in the GMR challenge hangar
 and scans it into one stitched point cloud (PLY).
 
+**Hardware** (all real products, specs in `config/sensors.yaml` with datasheet links,
+prices in `bom/bom.pdf`):
+- 6 × Livox Mid-360 lidars on the 12 m catwalk find the object and build a coarse model.
+- 3 × Leica RTC360 laser scanners do the scanning: 2 on MiR600 ground units, each on an
+  Ewellix LIFTKIT-0S-601 lift column (scanner at 1.4 to 2.8 m), and 1 hung upside down
+  under the hangar crane's trolley.
+- 17 perception sensors in total (6 Mid-360, 3 RTC360, 4 SICK microScan3 and 4 RealSense
+  D435 built into the MiR600s), within the 20-sensor limit.
+
+**How it works**
+1. Search: the overview lidars compare live returns with the hangar STL to find the object
+   and build a 10 cm occupancy model (occupied / free / never seen).
+2. Plan: scanner stations are chosen greedily for the most not-yet-seen surface per second
+   of work, at the 3 mm or 6 mm resolution setting, counting a surface as covered only
+   within the range where the point spacing stays near 3 mm. Work is balanced between the
+   crane and the two ground units.
+3. Scan: ground units drive A* paths (straight segments) and only into space the sensors
+   have seen empty; the column is raised only where the space above was seen empty.
+   A second round, planned from the first scans, sends them under the aircraft.
+4. Register: every scan is aligned to the known hangar walls, floor and catwalks
+   (point-to-plane ICP against the hangar STL), which removes odometry / crane errors.
+5. Merge: the scans are cropped to the object region, hangar structure is removed, and
+   the cloud is thinned to 3 mm voxels tile by tile, so an aircraft fits in memory.
+
+**Results** (simulation, realistic sensor noise, see `eval/`):
+
+| Object | Coverage @3 mm | @100 mm | RMS | Time | Collisions |
+| --- | --- | --- | --- | --- | --- |
+| Boeing 787-10 | 73.4% | 94.7% | 1.16 mm | 28.0 min | 0 |
+| Tilted plate (4.4 m) | 94.6% | 100% | 1.02 mm | 15.5 min | 0 |
+
 ## Quick start
 
 ```bash
@@ -12,15 +43,12 @@ python run.py --check                                # validates config + hangar
 python run.py --object path/to/object.stl --out scan.ply
 ```
 
-Step checks:
+Scoring and checks:
 
 ```bash
-python scripts/step2_demo.py     # simulated camera, lidar and collision log
-python scripts/step3_demo.py     # lidar search on 5 test objects
-python scripts/step4_demo.py     # gate 1: STL in, PLY out, scored
-python scripts/step6_demo.py     # floor patrol, 2 ground units, crane head, laser trackers: before/after
-python scripts/watch.py          # watch a scan live in a 3D window (try: bracket 0)
-python eval/score.py object.stl scan.ply   # score any run
+python eval/score.py object.stl scan.ply         # score a run (small objects)
+python eval/score_large.py object.stl scan.ply   # streaming scorer for aircraft-size clouds
+python scripts/step3_demo.py                     # lidar search on 5 test objects
 ```
 
 Web app (upload an STL, watch it live in 3D, download the PLY and a report):
@@ -46,7 +74,8 @@ API: `POST /runs` (multipart `file`=STL, optional `seed`) returns a run id;
 | Folder | Contents |
 | --- | --- |
 | `config/` | `sensors.yaml` (FOV, range, resolution, noise, datasheet link per sensor), `robots.yaml` |
-| `assets/` | `hangar.stl` (the only map the pipeline reads), robot models |
+| `assets/` | `hangar.stl` (the only map the pipeline reads) |
+| `bom/` | `bom.csv` → `bom.pdf` (with the write-up), `make_bom.py` |
 | `sim/` | world, robots, collision checks |
 | `sim/truth/` | **the only simulator code that loads the object STL** (raycasting for simulated sensors) |
 | `pipeline/` | search, view planning, pose estimation, registration, merge. Never reads the object STL |
@@ -58,8 +87,19 @@ API: `POST /runs` (multipart `file`=STL, optional `seed`) returns a run id;
 Only `sim/truth/` and `eval/` open the object STL. Every point in the output comes from a
 simulated sensor measurement, stitched with estimated (not ground-truth) poses.
 
+## Product models in the viewer
+
+- MiR600: mesh from the `mir_description` ROS package of
+  [match-ROS/match_mobile_robotics](https://github.com/match-ROS/match_mobile_robotics)
+  (BSD licence, © DFKI GmbH), decimated by `scripts/build_models.py`.
+- Ewellix LIFTKIT-0S-601 and Leica RTC360: no public CAD exists, so `web/static/viewer.js`
+  builds them from datasheet dimensions (column 0.975 m retracted, 1.4 m stroke; scanner
+  120 × 240 × 230 mm). The column moves with each scan; the scanner's 360 × 300° field of
+  view is drawn while it scans.
+- three.js (MIT), vendored in `web/static/vendor/`.
+
 ## Tools used
 
 - **Claude (Anthropic)**: an AI assistant that helped write and test the code, research hardware specs and prices, and draft the BOM and docs. I made the design decisions, reviewed the results and ran everything on my own machine.
 - **Python 3.11** with Open3D, trimesh, python-fcl, manifold3d, NumPy and SciPy for the simulation, raycasting, collision checks and scoring.
-- **Plotly** for the 3D design view and **ReportLab** for the BOM PDF.
+- **three.js** for the web viewer, **FastAPI** for the web app and **ReportLab** for the BOM PDF.

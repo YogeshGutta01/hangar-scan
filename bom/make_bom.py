@@ -29,10 +29,12 @@ def pdf(path=HERE / "bom.pdf"):
     s = ParagraphStyle("s", parent=ss["BodyText"], fontSize=7.5, leading=9.5)
     b = ParagraphStyle("b", parent=s, fontName="Helvetica-Bold")
     story = [Paragraph("Hangar Scan Challenge: bill of materials", ss["Title"]),
-             Paragraph("Six overhead Livox lidars find the object. A crane sensor head with a Zivid 2+ L110 scans top surfaces. "
-                       "Two MiR600 ground units each carry a lift and a FANUC CRX-20iA/L with a Zivid 2+ M130. Three Leica AT960 "
-                       "laser trackers with T-Mac targets give 6-DoF camera poses. Prices are USD estimates from public sources, "
-                       f"not quotes. EUR at 1.1127 USD. Integration labour is excluded. Date: {datetime.date.today()}.", s),
+             Paragraph("Six overhead Livox Mid-360 lidars find the object. Three Leica RTC360 laser scanners do the scanning: "
+                       "two on MiR600 ground units with Ewellix LIFTKIT lift columns, one hung upside down on the hangar crane. "
+                       "Every scan is registered to the known hangar walls and floor, so no trackers or fiducials are needed. "
+                       "Prices are USD estimates from public sources, not quotes. Integration labour is excluded. "
+                       "Notes give the justification for each premium item; the write-up follows the table. "
+                       f"Date: {datetime.date.today()}.", s),
              Spacer(1, 6),
              Table([["POINT ESTIMATE", "RANGE", "LINE ITEMS", "NO PUBLIC PRICE"],
                     [money(pt), f"{money(lo)} to {money(hi)}", str(len(rows)),
@@ -61,7 +63,16 @@ def pdf(path=HERE / "bom.pdf"):
     if wu.exists():
         story.append(Spacer(1, 12))
         for para in wu.read_text().split("\n\n"):
-            st = ss["Heading2"] if para.startswith("#") else s
+            if para.lstrip().startswith("|"):                     # markdown table
+                lines = [l for l in para.strip().splitlines() if not set(l) <= set("|- ")]
+                cells = [[c.strip() for c in l.strip().strip("|").split("|")] for l in lines]
+                wt = Table([[Paragraph(c, b if i == 0 else s) for c in r] for i, r in enumerate(cells)],
+                           hAlign="LEFT", colWidths=[150] + [95] * (len(cells[0]) - 1))
+                wt.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.25, colors.grey),
+                                        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#e8e8e8"))]))
+                story += [wt, Spacer(1, 6)]
+                continue
+            st = ss["Heading2"] if para.startswith("#") else ParagraphStyle("w", parent=s, fontSize=9, leading=12)
             story.append(Paragraph(para.lstrip("# ").replace("\n", " "), st))
     SimpleDocTemplate(str(path), pagesize=landscape(A3), leftMargin=24, rightMargin=24,
                       topMargin=24, bottomMargin=24).build(story)
