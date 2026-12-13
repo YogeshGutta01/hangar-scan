@@ -3,6 +3,9 @@
 Autonomous multi-robot system that finds an unknown object in the GMR challenge hangar
 and scans it into one stitched point cloud (PLY).
 
+**Live demo:** http://104.196.50.53 (upload an STL, watch the robots live or run in the background, download the PLY and report)  
+**BOM and write-up:** [`bom/bom.pdf`](bom/bom.pdf) · **Sensor config:** [`config/sensors.yaml`](config/sensors.yaml)
+
 **Hardware** (all real products, specs in `config/sensors.yaml` with datasheet links,
 prices in `bom/bom.pdf`):
 - 6 × Livox Mid-360 lidars on the 12 m catwalk find the object and build a coarse model.
