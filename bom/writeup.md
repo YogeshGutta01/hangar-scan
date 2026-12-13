@@ -6,7 +6,7 @@ The system has three layers. Six Livox Mid-360 lidars on the 12 m catwalk watch 
 
 ## Why laser scanners
 
-The coverage score counts a surface point only when a measured point lies within 3 mm of it. That needs point spacing of about 3 to 5 mm and noise well under 3 mm over the whole object. An area camera on an arm meets this but sees about 1 m² per shot, so a 787 (about 2,100 m² of surface) needs thousands of shots, plus a tracker system to know each camera's pose. One RTC360 setup at its "3 mm at 10 m" setting measures every surface within about 18 m at that spacing, at 2 million points per second, in about 3 minutes. Three scanners working in parallel finish a 787 in under 30 minutes. An earlier version of this design (arm-mounted Zivid cameras and three Leica AT960 trackers) scored 31% at 3 mm on the 787 in 255 minutes. It cost $1.05 M against $0.49 M now.
+The coverage score counts a surface point only when a measured point lies within 3 mm of it. That needs point spacing of about 3 to 5 mm and noise well under 3 mm over the whole object. An area camera on an arm meets this but sees about 1 m² per shot, so a 787 (about 2,100 m² of surface) needs thousands of shots, plus a tracker system to know each camera's pose. One RTC360 setup at its "3 mm at 10 m" setting measures every surface within about 18 m at that spacing, at 2 million points per second, in about 3 minutes. Three scanners working in parallel finish a 787 in under 30 minutes. An earlier version of this design (arm-mounted Zivid cameras and three Leica AT960 trackers) scored 31% at 3 mm on the 787 in 255 minutes. It cost $1.05 M against $0.32 M now.
 
 ## Autonomy and safety
 
@@ -27,7 +27,7 @@ What is left on the 787 is mostly surface that no floor or crane position can se
 
 ## Cost
 
-The total is $492 k (range $373 k to $577 k). The three RTC360s are $288 k of that. They are the premium item, and the Notes column explains why: they replace the arms, cameras and trackers, and they set both the coverage and the time. Used RTC360s sell for $60 k to $75 k, which would bring the total near $0.4 M.
+The total is $320 k (range $281 k to $413 k), below GMR's $336 k sample design. The three RTC360s are $120 k of that. They are priced as verified used 2024 units with warranty, the same way the GMR sample prices its FANUC arm secondhand; new, they list at $96 k each. They are the premium item, and the Notes column explains why: they replace the arms, cameras and trackers, and they set both the coverage and the time.
 
 ## Sensor count
 
